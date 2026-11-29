@@ -26,7 +26,7 @@ export function SceneNavigationPanels({
   const localize = (path: string) => zh ? `/zh${path === "/" ? "" : path}` : path;
   const methodPresentation = {
     "/methods/yarrow-stalks": { image: "yarrow", description: zh ? "传统四十九根蓍草起卦" : "Traditional 49-stalk method" },
-    "/methods/mei-hua-yi-shu": { image: "mei-hua", description: zh ? "根据数字和当地时辰起卦" : "Cast from a number and the local hour" },
+    "/methods/mei-hua-yi-shu": { image: "mei-hua", description: zh ? "根据数字和当地时辰起卦" : "Cast by number and time" },
     "/methods/manual-cast": { image: "manual", description: zh ? "输入已知卦象或六爻" : "Enter a known hexagram\nor six lines" },
   } as const;
   const methods = OTHER_METHOD_LINKS.map((link) => ({

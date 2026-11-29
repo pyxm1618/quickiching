@@ -138,6 +138,8 @@ body:has(.ritual-canvas) > header { background:rgba(0,0,0,.83); }
  .ritual-room {background-image:url('/performance/stagePortrait.bde3e415eb141bc8.webp');}
 }
 
+/* The public guide extends the landing page only. Tasks keep the ritual viewport. */
+.home-oracle > [data-three-coin-ritual]:not([data-experience-stage='landing']) ~ [data-published-casting-guide='three-coin'] {display:none;}
 .ritual-home-skip {display:block;width:100%;padding:0;margin:calc(20 * var(--u)) 0 0;font:400 calc(16 * var(--u))/1.25 Georgia,serif;color:#ffe8a4;text-decoration:none;}
 .ritual-resume-ingress {position:absolute;right:calc(34 * var(--u));bottom:calc(24 * var(--u));z-index:3;}
 .ritual-resume-action {min-height:36px;padding:7px 14px;border:1px solid rgba(255,225,145,.34);border-radius:999px;background:rgba(8,5,2,.34);color:rgba(255,240,197,.88);font:400 calc(14 * var(--u))/1.25 Georgia,serif;letter-spacing:.01em;cursor:pointer;}
