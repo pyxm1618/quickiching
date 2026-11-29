@@ -110,6 +110,7 @@ describe("multilingual locale registry", () => {
   it("pairs noindex Info pages for language switching without adding them to the sitemap", () => {
     const pairs = [
       ["help", "/help", "/zh/help"],
+      ["about", "/about", "/zh/about"],
       ["privacy", "/privacy", "/zh/privacy"],
       ["terms", "/terms", "/zh/terms"],
       ["acceptable-use", "/acceptable-use", "/zh/acceptable-use"],

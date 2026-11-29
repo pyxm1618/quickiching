@@ -8,6 +8,9 @@ const {default:chromium}=await import('@sparticuz/chromium');
 const {resolveChromeExecutable}=await import('./browser-runtime.mjs');
 const base=process.env.PUBLIC_V1_TEST_BASE_URL||'http://127.0.0.1:3056';
 const PARTNER_FOCUS_PAUSE_ASSERT_MS=5600;
+const HISTORICAL_MEI_HUA_CAPTION='Cast from the current time';
+const MEI_HUA_CAPTION='Cast by number and time';
+const ABOUT_LABEL={en:'About Quick I Ching',zh:'关于 Quick I Ching'};
 const output=resolve(process.env.NAV_QA_OUTPUT||'docs/design/scene-navigation/evidence/2026-11-01');
 await mkdir(output,{recursive:true});
 const authClosed=(await fetch(base+'/account',{redirect:'manual'})).status===410;
@@ -156,6 +159,38 @@ async function verifyPartnerFocusPauseResume(page,prefix){
  check(`${prefix}: resume preserves Shipstry -> Startup Fame without skip or double timer`,true);
 }
 
+function expectedNavigationText(original,state){
+ let {text}=original;
+ if(authClosed&&original.className==='scene-utility')text=text.replace('Sign In','');
+ if(state==='methods'&&(original.className==='scene-panel scene-methods-panel'||text==='Mei Hua Yi Shu'+HISTORICAL_MEI_HUA_CAPTION||text===HISTORICAL_MEI_HUA_CAPTION)){
+  text=text.replace(HISTORICAL_MEI_HUA_CAPTION,MEI_HUA_CAPTION);
+ }
+ if(state==='info'&&original.className==='scene-panel scene-info-panel'){
+  text=text.replace('support@quickiching.comLegal & Privacy','support@quickiching.com'+ABOUT_LABEL.en+'Legal & Privacy');
+ }
+ return text;
+}
+
+async function verifyAboutLink(page,locale,target){
+ const selector=`.scene-info-panel a[href="${target}"]`;
+ await page.waitForSelector(selector,{visible:true});
+ const link=await page.$eval(selector,node=>{
+  const rect=node.getBoundingClientRect();
+  const column=node.parentElement.getBoundingClientRect();
+  const support=node.previousElementSibling;
+  const footer=node.closest('.scene-info-panel').querySelector('.scene-info-note').getBoundingClientRect();
+  const hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+  return {
+   label:node.textContent,
+   followsSupport:support.getAttribute('href')==='mailto:support@quickiching.com'&&rect.top>=support.getBoundingClientRect().bottom,
+   fitsColumn:rect.width>0&&rect.height>0&&rect.left>=column.left&&rect.right<=column.right&&rect.bottom<=footer.top,
+   receivesPointer:node.contains(hit),
+  };
+ });
+ check(`${locale}: About link is labeled and fits within the support column`,link.label===ABOUT_LABEL[locale]&&link.followsSupport&&link.fitsColumn);
+ check(`${locale}: About link is unobstructed`,link.receivesPointer);
+}
+
 async function clickSceneDestination(page,locale,path){
  const prefix=locale==='en'?'':'/zh';
  const target=prefix+path;
@@ -169,6 +204,7 @@ async function clickSceneDestination(page,locale,path){
  } else {
   await page.click('.scene-scroll-info');
   await page.waitForFunction(()=>document.querySelector('.scene-navigation')?.dataset.scenePanel==='info');
+  if(path==='/about')await verifyAboutLink(page,locale,target);
   await page.click(`.scene-info-panel a[href="${target}"]`);
  }
  try {
@@ -239,7 +275,19 @@ try {
   check(`${state}: no horizontal overflow`,!metadata.overflow);
   const previous=JSON.parse(await readFile(`docs/design/scene-navigation/evidence/2026-10-30/${state}/facts.json`,'utf8'));
   let maximumDelta=0;
-  for(const original of previous.elements){const current=metadata.elements.find(element=>element.className===original.className&&element.text===(authClosed&&original.className==='scene-utility'?original.text.replace('Sign In',''):original.text)&&element.font===original.font);check(`${state}: approved element present (${original.className})`,!!current);for(const property of ['x','y','width','height'])maximumDelta=Math.max(maximumDelta,Math.abs(current.rect[property]-original.rect[property]));}
+  for(const original of previous.elements){
+   const expectedText=expectedNavigationText(original,state);
+   const current=metadata.elements.find(element=>element.className===original.className&&element.text===expectedText&&element.font===original.font);
+   check(`${state}: approved element present (${original.className})`,!!current);
+   if(state==='methods'&&original.text===HISTORICAL_MEI_HUA_CAPTION){
+    const card=previous.elements.find(element=>element.text==='Mei Hua Yi Shu'+HISTORICAL_MEI_HUA_CAPTION).rect;
+    const center=rect=>rect.x+rect.width/2;
+    check('Methods: Mei Hua caption fits the original card',current.rect.width>0&&current.rect.x>=card.x&&current.rect.right<=card.right);
+    maximumDelta=Math.max(maximumDelta,Math.abs(center(current.rect)-center(original.rect)),Math.abs(current.rect.y-original.rect.y),Math.abs(current.rect.height-original.rect.height));
+   }else{
+    for(const property of ['x','y','width','height'])maximumDelta=Math.max(maximumDelta,Math.abs(current.rect[property]-original.rect[property]));
+   }
+  }
   metadata.maximumApprovedGeometryDelta=maximumDelta;
   check(`${state}: approved navigation geometry retained`,maximumDelta<=1);
   await writeFile(`${output}/${state}.json`,JSON.stringify(metadata,null,2)+'\n');await page.screenshot({path:`${output}/${state}.png`,fullPage:false});report.states.push({state,viewport:metadata.viewport,dpr:metadata.dpr,maximumApprovedGeometryDelta:maximumDelta});
@@ -254,7 +302,7 @@ try {
  await page.keyboard.press('Enter');await page.waitForSelector('[aria-label="Analytics Consent"]');check('Existing privacy consent control opens',true);
  for(const button of await page.$$('[aria-label="Analytics Consent"] button'))if(await button.evaluate(node=>node.textContent==='Decline'))await button.click();
  await page.keyboard.press('Escape');
- const paths=['/hexagrams','/methods/yarrow-stalks','/methods/mei-hua-yi-shu','/methods/manual-cast','/guides/how-to-ask-the-i-ching','/guides/changing-lines','/guides/primary-relating-hexagrams','/help','/privacy','/terms','/acceptable-use'];
+ const paths=['/hexagrams','/methods/yarrow-stalks','/methods/mei-hua-yi-shu','/methods/manual-cast','/guides/how-to-ask-the-i-ching','/guides/changing-lines','/guides/primary-relating-hexagrams','/help','/about','/privacy','/terms','/acceptable-use'];
  for(const locale of ['en','zh']) {
   await openSceneHome(page,locale);
   const links=await page.$$eval('.scene-navigation a',nodes=>nodes.map(node=>node.getAttribute('href')));

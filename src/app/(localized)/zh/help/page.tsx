@@ -22,12 +22,12 @@ export default function ChineseHelpPage() {
           <section className={styles.helpGroup}>
             <PaperArtwork kind="legal" />
             <h2><span className={styles.helpIcon} aria-hidden="true"><GuideDecoration kind="coins" /></span><span>开始使用</span></h2>
-            <section className={styles.helpQuestion}><h3>为什么梅花易数需要时区？</h3><p>当前时间约定需要确定当地民用日期和时辰。IANA 时区让浏览器知道固定起卦时刻对应的当地日期、小时与夏令时偏移。</p></section>
+            <section className={styles.helpQuestion}><h3>为什么梅花易数需要时区？</h3><p>梅花易数使用你选的数字和确认时的当地时辰。时区用于将确认时刻换算为当地钟表时间，并计入适用的夏令时偏移。</p></section>
           </section>
           <section className={styles.helpGroup}>
             <PaperArtwork kind="legal" />
             <h2><span className={styles.helpIcon} aria-hidden="true"><Layers3 /></span><span>理解你的解读</span></h2>
-            <section className={styles.helpQuestion}><h3>四种起卦都免费吗？</h3><p>是。三枚铜钱、蓍草、梅花易数当前时间起卦和手动起卦，都可以得到本卦、动爻、存在时的之卦以及通用基础解读，不要求登录或付款。</p></section>
+            <section className={styles.helpQuestion}><h3>四种起卦都免费吗？</h3><p>是。三枚铜钱、蓍草、梅花易数物数起卦和手动起卦，都可以得到本卦、动爻、存在时的之卦以及通用基础解读，不要求登录或付款。</p></section>
             <div className={styles.helpQuestion}><p>起卦概念可以继续查看 <Link href="/zh/guides/changing-lines">动爻说明</Link> 和 <Link href="/zh/guides/primary-relating-hexagrams">本卦与之卦</Link>。</p></div>
           </section>
         </div>
@@ -46,7 +46,7 @@ export default function ChineseHelpPage() {
           </section>
         </div>
         <div className={styles.helpSupport}>
-          <PaperArtwork kind="secondary" /><h2>还需要帮助？</h2><p>请发送邮件至 <a href="mailto:support@quickiching.com">support@quickiching.com</a>。</p><Link href="/zh">开始起卦</Link>
+          <PaperArtwork kind="secondary" /><h2>还需要帮助？</h2><p>请发送邮件至 <a href="mailto:support@quickiching.com">support@quickiching.com</a>。如需了解文本来源或提出勘误，请参阅<Link href="/zh/about">关于 Quick I Ching</Link>。</p><Link href="/zh">开始起卦</Link>
         </div>
       </section>
     </InfoPageShell>

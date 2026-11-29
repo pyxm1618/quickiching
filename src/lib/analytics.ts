@@ -1,3 +1,4 @@
+import { routeForPath } from "@/i18n/routes";
 import { isCanonicalProductionVercelDeployment } from "@/lib/vercel-deployment.mjs";
 
 type AnalyticsEnvironment = Record<string, string | undefined>;
@@ -72,7 +73,26 @@ export function getAnalyticsConfig(
   };
 }
 
-
 export function analyticsProvidersAllowed(consent: AnalyticsConsentState | null): boolean {
   return consent === "granted";
+}
+
+// Use the public route registry so unknown slugs and transactional routes fail closed.
+export function analyticsPagePath(pathname: string | null): string | null {
+  if (!pathname) return null;
+  const route = routeForPath(pathname);
+  return Object.values(route?.paths ?? {}).find((path) =>
+    path === pathname || (path !== "/" && `${path}/` === pathname),
+  ) ?? null;
+}
+
+export function analyticsReferrer(referrer: string, siteOrigin: string): string {
+  if (!referrer) return "";
+  try {
+    const url = new URL(referrer);
+    if (url.protocol === "https:" || url.protocol === "http:") return `${url.origin}/`;
+  } catch {
+    // Use the site origin instead of letting the provider fall back to the raw referrer.
+  }
+  return `${siteOrigin}/`;
 }

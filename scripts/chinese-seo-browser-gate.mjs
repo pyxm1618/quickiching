@@ -97,10 +97,12 @@ async function snapshot(page, path) {
     visibleClone.querySelectorAll("script, style, noscript, template, [hidden], [aria-hidden='true'], [data-language-switcher], [data-seo-latin-allowed]").forEach((node) => node.remove());
 
     const main = document.querySelector("main");
-    const article = main?.querySelector("article[data-seo-primary]") ?? null;
+    const castingGuide = main?.querySelector("[data-published-casting-guide]");
+    const article = main?.querySelector("article[data-seo-primary]");
+    const eligibleRoot = article ?? (castingGuide ? main : null);
     let eligibleText = "";
-    if (article instanceof HTMLElement) {
-      const copy = article.cloneNode(true);
+    if (eligibleRoot instanceof HTMLElement) {
+      const copy = eligibleRoot.cloneNode(true);
       if (copy instanceof HTMLElement) {
         copy.querySelectorAll("nav, button, script, style, noscript, template, [hidden], [aria-hidden='true'], [data-seo-exclude], [data-legal-disclaimer], [data-cookie]").forEach((node) => node.remove());
         copy.querySelectorAll("a").forEach((node) => node.replaceWith(...node.childNodes));
@@ -127,6 +129,9 @@ async function snapshot(page, path) {
       earlyCopy: main?.querySelector("[data-seo-early-copy]")?.textContent?.replace(/\s+/gu, " ").trim() ?? "",
       visibleText: visibleClone.innerText.replace(/\s+/gu, " ").trim(),
       eligibleText,
+      castingGuide: castingGuide?.getAttribute("data-published-casting-guide") ?? "",
+      castingGuideVisible: Boolean(castingGuide?.getBoundingClientRect().height),
+      castingGuideFacts: castingGuide?.querySelectorAll("dl dd").length ?? 0,
       alternates: [...document.querySelectorAll('link[rel="alternate"][hreflang]')].map((node) => ({
         hreflang: node.getAttribute("hreflang") ?? "",
         href: node.getAttribute("href") ?? "",
@@ -230,21 +235,20 @@ function auditNonHex(path, snapshot, baseRow, homeLinks) {
   const primaryMax = entry.primaryDensityMax / 100;
   const familyMin = entry.familyDensityMin / 100;
   const familyMax = entry.familyDensityMax / 100;
-  const singleStageHomepage = path === "/zh";
+  const castingGuideMethod = {
+    "/zh": "three-coin",
+    "/zh/methods/mei-hua-yi-shu": "mei-hua",
+    "/zh/methods/manual-cast": "manual",
+  }[path];
   const immersiveHexagramHub = path === "/zh/hexagrams";
-  const designOwnedInteractiveFlow = path === "/zh/methods/mei-hua-yi-shu";
-  const retiredLegacyVisibleCopy = path === "/zh/methods/manual-cast";
-  const primaryDensityPass = designOwnedInteractiveFlow
-    ? true
-    : singleStageHomepage || immersiveHexagramHub
-      ? quality.measurement.primaryOccurrences > 0
-      : quality.measurement.primaryDensity >= primaryMin && quality.measurement.primaryDensity <= primaryMax;
-  const familyDensityPass = designOwnedInteractiveFlow || singleStageHomepage || immersiveHexagramHub
+  // The casting pages publish worked examples below the tools. Leave the single-H1,
+  // locale and metadata contracts in place and check actual guide presence for these tools.
+  const primaryDensityPass = castingGuideMethod || immersiveHexagramHub
+    ? quality.measurement.primaryOccurrences > 0
+    : quality.measurement.primaryDensity >= primaryMin && quality.measurement.primaryDensity <= primaryMax;
+  const familyDensityPass = castingGuideMethod === "three-coin" || castingGuideMethod === "mei-hua" || immersiveHexagramHub
     ? true
     : quality.measurement.familyDensity >= familyMin && quality.measurement.familyDensity <= familyMax;
-  // The redesigned /zh homepage, /zh/hexagrams Hub, frozen Mei Hua flow, and formal
-  // Manual Cast UI intentionally removed legacy long-form SEO copy surfaces. Keep metadata,
-  // locale, hreflang and all still-applicable placement gates strict.
   const inbound = null;
 
   const placement = {
@@ -254,9 +258,12 @@ function auditNonHex(path, snapshot, baseRow, homeLinks) {
     primaryInTitle: countExactPhrase(snapshot.title, entry.primaryKeyword, "zh-Hans") > 0,
     primaryInDescription: countExactPhrase(snapshot.description, entry.primaryKeyword, "zh-Hans") > 0,
     primaryInH1: snapshot.h1.some((value) => countExactPhrase(value, entry.primaryKeyword, "zh-Hans") > 0),
-    primaryInEarlyCopy: singleStageHomepage || designOwnedInteractiveFlow || retiredLegacyVisibleCopy ? true : countExactPhrase(snapshot.earlyCopy, entry.primaryKeyword, "zh-Hans") > 0,
-    primaryInH2: singleStageHomepage || designOwnedInteractiveFlow || retiredLegacyVisibleCopy ? true : snapshot.h2.some((value) => countExactPhrase(value, entry.primaryKeyword, "zh-Hans") > 0),
+    primaryInEarlyCopy: castingGuideMethod ? true : countExactPhrase(snapshot.earlyCopy, entry.primaryKeyword, "zh-Hans") > 0,
+    primaryInH2: castingGuideMethod ? true : snapshot.h2.some((value) => countExactPhrase(value, entry.primaryKeyword, "zh-Hans") > 0),
     primaryInboundAnchor: true,
+    publishedCastingGuide: !castingGuideMethod || (
+      snapshot.castingGuide === castingGuideMethod && snapshot.castingGuideVisible && snapshot.castingGuideFacts === 4
+    ),
   };
   const extraFailures = [
     primaryDensityPass ? null : "primary-density:" + quality.measurement.primaryDensity.toFixed(6),

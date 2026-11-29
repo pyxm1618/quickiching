@@ -32,6 +32,8 @@ export const METHOD_LINKS: readonly DiscoveryLink[] = [
   ...OTHER_METHOD_LINKS,
 ];
 
+export const ABOUT_LINK: DiscoveryLink = { path: "/about", en: "About Quick I Ching", zh: "关于 Quick I Ching" };
+
 export const INFO_LINKS: readonly DiscoveryLink[] = [
   { path: "/guides/how-to-ask-the-i-ching", en: "How to Ask the I Ching", zh: "如何向易经提问" },
   { path: "/guides/changing-lines", en: "Changing Lines", zh: "变爻" },
@@ -40,6 +42,7 @@ export const INFO_LINKS: readonly DiscoveryLink[] = [
   { path: "/privacy", en: "Privacy Policy", zh: "隐私政策" },
   { path: "/terms", en: "Terms of Service", zh: "服务条款" },
   { path: "/acceptable-use", en: "Acceptable Use", zh: "可接受使用政策" },
+  ABOUT_LINK,
 ];
 
 export const SUPPORT_EMAIL_LINK = { href: "mailto:support@quickiching.com", en: "Contact Support", zh: "联系支持" };

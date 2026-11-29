@@ -8,6 +8,8 @@ describe("locale switching keeps the surface and its flow-critical state", () =>
     ["/hexagrams", "/zh/hexagrams"],
     ["/methods/three-coin", "/zh/methods/three-coin"],
     ["/help", "/zh/help"],
+    ["/about", "/zh/about"],
+    ["/zh/about", "/about"],
     ["/my-readings", "/zh/my-readings"],
     ["/pricing", "/zh/pricing"],
     ["/signin", "/zh/signin"],

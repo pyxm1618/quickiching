@@ -64,12 +64,14 @@ export function ThreeCoinRitual({
   homeHeading,
   homeDescription,
   headingLevel = 1,
+  landingGuide,
   children,
 }: {
   dictionary?: UiDictionary;
   homeHeading?: string;
   homeDescription?: string;
   headingLevel?: 1 | 2;
+  landingGuide?: ReactNode;
   children: ReactNode;
 }) {
   const Heading = headingLevel === 1 ? "h1" : "h2";
@@ -400,7 +402,10 @@ export function ThreeCoinRitual({
                 <ArrowRight size={26} strokeWidth={1.5} aria-hidden="true" />
               </button>
               {landing && !coreQuestionFrozenAtCast
-                ? <button type="button" onClick={skip} className="ritual-text-button ritual-home-skip" data-home-skip-question>{dictionary.questionFirst.skipFreeOnly}</button>
+                ? <div className={landingGuide ? "ritual-home-options" : undefined}>
+                    <button type="button" onClick={skip} className="ritual-text-button ritual-home-skip" data-home-skip-question>{dictionary.questionFirst.skipFreeOnly}</button>
+                    {landingGuide}
+                  </div>
                 : <p className="ritual-cta-description">{landing
                   ? (zh ? "每个问题都值得看见。现在开始你的起卦。" : "No question is too small. Begin your divination now →")
                   : (zh ? "三枚铜钱将随机落定，为你带来一次易经起卦。" : <>Three coins will be cast at random,<br />bringing you an I Ching reading.</>)}</p>}

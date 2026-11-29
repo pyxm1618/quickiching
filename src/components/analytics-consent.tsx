@@ -59,8 +59,8 @@ export function AnalyticsConsent({ onConsentChange }: { onConsentChange?: (conse
   const isChinese = pathname?.startsWith("/zh");
   const kicker = isChinese ? "分析与隐私" : "Analytics & privacy";
   const message = isChinese
-    ? "Quick I Ching 希望使用 Google Analytics 和 Microsoft Clarity 帮助了解网站使用情况。只有在你允许后才会启用分析存储。"
-    : "Quick I Ching would like to use Google Analytics and Microsoft Clarity to understand site usage. Analytics storage is enabled only if you allow it.";
+    ? "Quick I Ching 希望使用 Google Analytics 了解公开页面的访问情况。只有在你允许后才会启用分析存储。"
+    : "Quick I Ching would like to use Google Analytics to understand how people visit public pages. Analytics storage is enabled only if you allow it.";
   const declineLabel = isChinese ? "拒绝" : "Decline";
   const allowLabel = isChinese ? "允许分析" : "Allow analytics";
 
