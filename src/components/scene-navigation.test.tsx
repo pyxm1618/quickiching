@@ -17,6 +17,9 @@ describe("approved scene navigation integration",()=>{
   const info=renderToStaticMarkup(<SceneNavigationPanels locale={locale} panel="info" id="fixture" onClose={()=>{}}/>);
   const html=core+methods+info;
   for(const path of paths)expect(html).toContain(`href="${locale==="en"?"":"/zh"}${path}"`);
+  const aboutPath=locale==="en"?"/about":"/zh/about";
+  expect(info).toContain(`href="${aboutPath}"`);
+  expect(core).toContain(`href="${aboutPath}"`);
   expect(html).toContain('href="mailto:support@quickiching.com"');
   expect(html).not.toMatch(/href="(?:\/zh)?\/methods"/);
   expect(core).toContain('aria-expanded="false"');

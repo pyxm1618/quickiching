@@ -110,12 +110,19 @@ describe("final engineering closeout source contracts", () => {
     expect(source("./app/api/ready/route.ts")).toContain("[READY_AUDIT]");
   });
 
-  it("keeps analytics providers behind explicit local consent with withdrawal cleanup", () => {
+  it("keeps Google Analytics behind explicit local consent with withdrawal cleanup", () => {
     const gate = source("./components/consent-gated-analytics.tsx");
     const consent = source("./components/analytics-consent.tsx");
     expect(gate).toContain("analyticsProvidersAllowed(consent)");
     expect(gate).toContain("readStoredAnalyticsConsent");
-    expect(gate).toContain("stopAnalytics()");
+    expect(gate).toContain('if (consent === "denied") stopAnalytics(gaMeasurementId)');
+    expect(gate).not.toContain("return () => stopAnalytics");
+    expect(gate).toContain("consent === undefined");
+    expect(gate).toContain("suspendAnalytics(gaMeasurementId)");
+    expect(gate).toContain("update: true, send_page_view: false");
+    expect(gate).toContain('window.addEventListener("storage", syncConsentAcrossTabs)');
+    expect(gate).toContain('window.addEventListener("pageshow", syncRestoredPageConsent)');
+    expect(gate).not.toContain("microsoft-clarity-loader");
     expect(consent).toContain("ANALYTICS_CONSENT_OPEN_EVENT");
   });
 

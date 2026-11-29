@@ -36,7 +36,8 @@ describe("AnalyticsConsent component", () => {
 
   it("does not initialize analytics providers from the consent banner itself", () => {
     const source = readFileSync(new URL("./analytics-consent.tsx", import.meta.url), "utf8");
-    expect(source).toContain("Microsoft Clarity");
+    expect(source).toContain("Google Analytics");
+    expect(source).not.toContain("Microsoft Clarity");
     expect(source).not.toContain("window.clarity");
     expect(source).not.toContain("window.gtag");
     expect(source).toContain('onConsentChange?.("denied")');

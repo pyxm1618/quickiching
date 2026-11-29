@@ -3,7 +3,9 @@ import {
   ANALYTICS_CONSENT_STORAGE_KEY,
   getAnalyticsConfig,
   readStoredAnalyticsConsent,
+  analyticsPagePath,
   analyticsProvidersAllowed,
+  analyticsReferrer,
 } from "./analytics";
 import { CANONICAL_PRODUCTION_VERCEL_PROJECT_ID } from "./vercel-deployment.mjs";
 
@@ -142,5 +144,45 @@ describe("analytics provider consent gate", () => {
     expect(analyticsProvidersAllowed(null)).toBe(false);
     expect(analyticsProvidersAllowed("denied")).toBe(false);
     expect(analyticsProvidersAllowed("granted")).toBe(true);
+  });
+});
+
+describe("analytics URL minimization", () => {
+  it("accepts known English and Chinese public paths", () => {
+    expect(analyticsPagePath("/")).toBe("/");
+    expect(analyticsPagePath("/zh/")).toBe("/zh");
+    expect(analyticsPagePath("/guides/changing-lines")).toBe("/guides/changing-lines");
+    expect(analyticsPagePath("/zh/hexagrams/1-the-creative")).toBe("/zh/hexagrams/1-the-creative");
+  });
+
+  it.each([
+    null,
+    "/readings/result",
+    "/zh/readings/choice",
+    "/zh/readings/deep/synthetic-session-id",
+    "/my-readings",
+    "/account",
+    "/pricing",
+    "/zh/signin",
+    "/signup",
+    "/hexagrams/synthetic-session-id",
+    "/zh?session=synthetic",
+    "/#private",
+    "//",
+    "https://www.quickiching.com/",
+  ])("rejects private, unknown, or qualified paths (%s)", (path) => {
+    expect(analyticsPagePath(path)).toBeNull();
+  });
+
+  it("retains referrer origin attribution and strips paths, query strings, and fragments", () => {
+    expect(analyticsReferrer(
+      "https://www.quickiching.com/pricing?orderId=synthetic#private",
+      "https://www.quickiching.com",
+    )).toBe("https://www.quickiching.com/");
+    expect(analyticsReferrer(
+      "https://www.google.com/search?q=synthetic#private",
+      "https://www.quickiching.com",
+    )).toBe("https://www.google.com/");
+    expect(analyticsReferrer("", "https://www.quickiching.com")).toBe("");
   });
 });

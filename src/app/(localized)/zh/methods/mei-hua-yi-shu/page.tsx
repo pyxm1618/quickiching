@@ -1,35 +1,33 @@
 import { sharedOpenGraphImageMetadata } from "@/lib/shared-open-graph-image";
+import { PublishedCastingGuide } from "@/components/public-reading/published-casting-guide";
 import type { Metadata } from "next";
 import { MeiHuaNumberFlow } from "@/components/public-reading/mei-hua-number-flow";
 import { alternateLanguages, canonicalUrl } from "@/i18n/helpers";
-import { ZH_HANS_MEI_HUA_CONTENT } from "@/content/mei-hua-yi-shu/zh-Hans";
 import { zhSeoFor } from "@/content/seo/zh-pages";
 
+const SEO = zhSeoFor("mei-hua-yi-shu");
+const CANONICAL = canonicalUrl(SEO.canonicalUrl);
+
 export function generateMetadata(): Metadata {
-  const seo = zhSeoFor("mei-hua-yi-shu");
-  const canonical = canonicalUrl(seo.canonicalUrl);
   return {
-    title: { absolute: seo.finalTitle },
-    description: seo.finalDescription,
-    alternates: { canonical, languages: alternateLanguages("mei-hua-yi-shu") },
-    openGraph: { images: [sharedOpenGraphImageMetadata("zh-Hans")], title: seo.finalTitle, description: seo.finalDescription, url: canonical, type: "article", locale: "zh_CN" },
+    title: { absolute: SEO.finalTitle },
+    description: SEO.finalDescription,
+    alternates: { canonical: CANONICAL, languages: alternateLanguages("mei-hua-yi-shu") },
+    openGraph: { images: [sharedOpenGraphImageMetadata("zh-Hans")], title: SEO.finalTitle, description: SEO.finalDescription, url: CANONICAL, type: "article", locale: "zh_CN" },
   };
 }
 
 export default function ChineseMeiHuaPage() {
-  const content = ZH_HANS_MEI_HUA_CONTENT;
-
   return (
     <>
-      <div style={{ paddingBottom: 96 }}>
-        <MeiHuaNumberFlow locale="zh-Hans" />
-      </div>
+      <MeiHuaNumberFlow locale="zh-Hans" />
+      <PublishedCastingGuide method="mei-hua" locale="zh-Hans" />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({
         "@context": "https://schema.org",
         "@type": "Article",
-        headline: content.metadata.title,
-        description: content.metadata.description,
-        url: canonicalUrl("/zh/methods/mei-hua-yi-shu"),
+        headline: SEO.finalH1,
+        description: SEO.finalDescription,
+        url: CANONICAL,
         inLanguage: "zh-Hans",
         isPartOf: { "@type": "WebSite", name: "Quick I Ching", url: canonicalUrl("/") },
       }) }} />

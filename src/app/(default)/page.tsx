@@ -1,4 +1,5 @@
 import { sharedOpenGraphImageMetadata } from "@/lib/shared-open-graph-image";
+import { PublishedCastingGuide, PublishedCastingGuideJump } from "@/components/public-reading/published-casting-guide";
 import React from "react";
 import type { Metadata } from "next";
 import { ThreeCoinRitual } from "@/components/public-reading/three-coin-ritual";
@@ -29,11 +30,13 @@ export default function HomePage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(WEBSITE_STRUCTURED_DATA) }}
       />
       <ThreeCoinRitual
+        landingGuide={<PublishedCastingGuideJump />}
         homeHeading={HOME_H1}
         homeDescription="Use the I Ching online through one focused ritual: ask one question, confirm it, then cast six lines from bottom to top. Your question is frozen only when the first real cast is generated."
       >
         <ThreeCoinTool />
       </ThreeCoinRitual>
+      <PublishedCastingGuide method="three-coin" />
     </article>
   );
 }

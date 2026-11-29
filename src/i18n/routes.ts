@@ -112,6 +112,7 @@ const EQUIVALENT_ROUTES: readonly LocalizedRouteDefinition[] = [
 
 const NON_INDEXABLE_INFO_ROUTES: readonly LocalizedRouteDefinition[] = [
   ["help", "/help", "/zh/help"],
+  ["about", "/about", "/zh/about"],
   ["privacy", "/privacy", "/zh/privacy"],
   ["terms", "/terms", "/zh/terms"],
   ["acceptable-use", "/acceptable-use", "/zh/acceptable-use"],

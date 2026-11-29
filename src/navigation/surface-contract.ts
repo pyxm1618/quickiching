@@ -199,7 +199,7 @@ const SURFACES: Record<SurfaceId, SurfaceContract> = {
     localeControl: true,
     accountControl: true,
   },
-  // S10 Help.
+  // S10 Help and About.
   S10: {
     id: "S10",
     kind: "page",
@@ -430,7 +430,7 @@ export function surfaceIdForPath(
   if (basePath === "/signin") return "S17";
   if (basePath === "/signup") return "S18";
   if (basePath === "/my-readings") return "S19";
-  if (basePath === "/help") return "S10";
+  if (basePath === "/help" || basePath === "/about") return "S10";
   if (LEGAL_PATHS.has(basePath)) return "S11";
   if (GUIDE_PATHS.has(basePath)) return "S09";
   const method = METHOD_SURFACES[basePath];

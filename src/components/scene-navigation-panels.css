@@ -37,6 +37,7 @@
 .scene-info-columns > div:nth-child(1) > a:nth-of-type(3) > svg {background-image:url('/navigation/info-primary-relating.webp');transform:translateY(calc(-1 * var(--nav-u)));}
 .scene-info-columns > div:nth-child(2) > a:nth-of-type(1) > svg {background-image:url('/navigation/info-help.webp');}
 .scene-info-columns > div:nth-child(2) > a:nth-of-type(2) > svg {background-image:url('/navigation/info-contact.webp');}
+.scene-info-columns > div:nth-child(2) > a:nth-of-type(3) > svg {background-image:url('/navigation/info-document.webp');}
 .scene-info-columns > div:nth-child(3) > a:nth-of-type(-n+2) > svg {background-image:url('/navigation/info-document.webp');}
 .scene-info-columns > div:nth-child(3) > a:nth-of-type(3) > svg {background-image:url('/navigation/info-acceptable.webp');}
 .scene-info-columns > div:nth-child(3) > .scene-privacy > svg {background-image:url('/navigation/info-settings.webp');}

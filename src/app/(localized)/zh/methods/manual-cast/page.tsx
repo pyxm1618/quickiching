@@ -1,4 +1,5 @@
 import { sharedOpenGraphImageMetadata } from "@/lib/shared-open-graph-image";
+import { PublishedCastingGuide } from "@/components/public-reading/published-casting-guide";
 import type { Metadata } from "next";
 import "@/components/public-reading/manual-cast.css";
 import { QuestionFirst } from "@/components/public-reading/question-first";
@@ -44,6 +45,7 @@ export default function ChineseManualCastPage() {
           </QuestionFirst>
         </div>
       </section>
+      <PublishedCastingGuide method="manual" locale="zh-Hans" />
     </article>
   );
 }

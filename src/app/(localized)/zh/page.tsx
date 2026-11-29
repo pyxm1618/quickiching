@@ -1,4 +1,5 @@
 import { sharedOpenGraphImageMetadata } from "@/lib/shared-open-graph-image";
+import { PublishedCastingGuide, PublishedCastingGuideJump } from "@/components/public-reading/published-casting-guide";
 import type { Metadata } from "next";
 import { ThreeCoinRitual } from "@/components/public-reading/three-coin-ritual";
 import { ThreeCoinTool } from "@/components/public-reading/three-coin-tool";
@@ -36,12 +37,14 @@ export default function ChineseHomePage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(WEBPAGE_STRUCTURED_DATA) }}
       />
       <ThreeCoinRitual
+        landingGuide={<PublishedCastingGuideJump locale="zh-Hans" />}
         dictionary={dictionary}
         homeHeading={SEO.finalH1}
         homeDescription="写下一个核心问题，确认后自下而上完成六次起爻。问题只会在第一次真实起爻生成时锁定。"
       >
         <ThreeCoinTool dictionary={dictionary} />
       </ThreeCoinRitual>
+      <PublishedCastingGuide method="three-coin" locale="zh-Hans" />
     </article>
   );
 }

@@ -33,7 +33,7 @@ export default function HelpPage() {
             </h2>
             <section className={styles.helpQuestion}>
               <h3>Why does Mei Hua ask for a timezone?</h3>
-              <p>The current-time convention needs a local civil date and hour branch. Your IANA timezone tells the browser which local date, hour, and daylight-saving offset apply to the fixed casting instant.</p>
+              <p>Mei Hua uses your chosen number and the local two-hour branch at confirmation. Your time zone lets the tool convert that instant to your local clock time, including any daylight-saving offset.</p>
             </section>
           </section>
           <section className={styles.helpGroup}>
@@ -46,7 +46,7 @@ export default function HelpPage() {
             </h2>
             <section id="casting-methods" className={styles.helpQuestion}>
               <h3>Are the four readings really free?</h3>
-              <p>Yes. Three Coin, Yarrow Stalk, Mei Hua Yi Shu current-time casting, and Manual Cast each end with the primary hexagram, changing lines, relating hexagram when present, and a general static interpretation. No sign-in or payment is required.</p>
+              <p>Yes. Three Coin, Yarrow Stalk, Mei Hua Yi Shu number-and-moment casting, and Manual Cast each end with the primary hexagram, changing lines, relating hexagram when present, and a general static interpretation. No sign-in or payment is required.</p>
             </section>
             <div className={styles.helpQuestion}>
               <p>For reading concepts, see <Link href="/guides/changing-lines">Changing Lines</Link> and <Link href="/guides/primary-relating-hexagrams">Primary &amp; Relating Hexagrams</Link>.</p>
@@ -89,7 +89,7 @@ export default function HelpPage() {
         <div className={styles.helpSupport}>
           <PaperArtwork kind="secondary" />
           <h2>Still need help?</h2>
-          <p>Email <a href="mailto:support@quickiching.com">support@quickiching.com</a>.</p>
+          <p>Email <a href="mailto:support@quickiching.com">support@quickiching.com</a>. See <Link href="/about">About Quick I Ching</Link> for text sources and how to suggest a correction.</p>
           <Link href="/">Start a Reading</Link>
         </div>
       </section>

@@ -393,6 +393,15 @@ export function MeiHuaNumberFlow({ locale = "en" }: { locale?: "en" | "zh-Hans" 
     );
   }
 
+  const openingHeading = (
+    <header className="mei-heading">
+      <GildedTitle as="h1" size="lg">
+        {zh ? <>梅花易数<span className="sr-only">起卦：按数字和当地时辰起卦</span></> : "Mei Hua Yi Shu"}
+      </GildedTitle>
+      <p>{t("Use a number and the local double-hour to cast one hexagram.", "选一个数字，结合当地时辰起卦。")}</p>
+    </header>
+  );
+
   return (
     <section className={`mei-scene mei-step-${step}`} data-mei-hua-flow data-mei-hua-step={step} aria-label={t("Mei Hua Yi Shu", "梅花易数")}>
       <SceneBook zh={zh} />
@@ -407,7 +416,7 @@ export function MeiHuaNumberFlow({ locale = "en" }: { locale?: "en" | "zh-Hans" 
         <span>{t("Your question", "你的问题")}</span><p>{question}</p><button type="button" onClick={changeQuestion}>{t("✎ Edit", "✎ 修改")}</button>
       </div> : null}
       {step === 1 ? <form className="mei-ask" onSubmit={(event) => { event.preventDefault(); submitQuestion(); }}>
-        <header className="mei-heading">{zh ? <GildedTitle as="h1" size="lg">梅花易数<span className="sr-only">起卦：按公历当前时间在线起卦</span></GildedTitle> : <GildedTitle as="h1" size="lg">Mei Hua Yi Shu</GildedTitle>}<p>{t("One thought. One hexagram. A reflection of what matters now.", "一念一卦，映照此刻最重要之事。")}</p></header>
+        {openingHeading}
         <div className="mei-question-scroll">
           <label htmlFor="mei-hua-question">{t("What would you like to ask?", "你想问什么？")}</label>
           <textarea id="mei-hua-question" value={questionDraft} onChange={(event) => setQuestionDraft(event.target.value)}
@@ -417,7 +426,7 @@ export function MeiHuaNumberFlow({ locale = "en" }: { locale?: "en" | "zh-Hans" 
         </div>
       </form> : null}
       {step === 2 ? <form className="mei-choose" onSubmit={(event) => { event.preventDefault(); submitNumber(); }}>
-        <header className="mei-heading">{zh ? <GildedTitle as="h1" size="lg">梅花易数<span className="sr-only">起卦：按公历当前时间在线起卦</span></GildedTitle> : <GildedTitle as="h1" size="lg">Mei Hua Yi Shu</GildedTitle>}<p>{t("One thought. One hexagram. A reflection of what matters now.", "一念一卦，映照此刻最重要之事。")}</p></header>
+        {openingHeading}
         <h2>{t("Choose a Number", "选择一个数字")}</h2>
         <p className="mei-number-copy">{t("Keep your question in mind and enter the first number that comes to you. Don’t calculate or overthink it.", "心中保持这个问题，输入第一个自然浮现的数字。不要计算，也不要反复推敲。")}</p>
         <div className="mei-number-decoration">

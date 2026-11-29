@@ -4,7 +4,7 @@ import { InfoPageShell } from "./info-page-shell";
 import { PaperArtwork } from "./paper-artwork";
 import styles from "./info-pages.module.css";
 
-export type LegalSection = { title: string; body: ReactNode; };
+export type LegalSection = { id?: string; title: string; body: ReactNode; };
 
 function headingId(title: string, index: number) {
   const slug = title.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
@@ -31,7 +31,7 @@ export function LegalPageLayout({ title, updated, lead, sections, intro, footer,
             <h2 className={styles.tocTitle}>{tocLabel}</h2>
             <ol className={styles.tocList}>
               {sections.map((section, index) => {
-                const id = headingId(section.title, index);
+                const id = section.id ?? headingId(section.title, index);
                 return <li key={section.title}><a href={"#" + id}>
                   <span className={styles.tocNumber}>{index + 1}</span><span>{section.title}</span>
                 </a></li>;
@@ -43,7 +43,7 @@ export function LegalPageLayout({ title, updated, lead, sections, intro, footer,
           <PaperArtwork kind="legal" />
           {intro ? <div className={styles.legalIntro}>{intro}</div> : null}
           {sections.map((section, index) => {
-            const id = headingId(section.title, index);
+            const id = section.id ?? headingId(section.title, index);
             return <section className={styles.legalSection} key={section.title}>
               <div className={styles.legalHeadingRow}>
                 <span className={styles.legalNumber} aria-hidden="true">{index + 1}</span>
