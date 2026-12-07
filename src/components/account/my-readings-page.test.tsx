@@ -60,6 +60,15 @@ describe("My Readings page", () => {
     const html = renderToStaticMarkup(await MyReadingsPage({ zh: true }));
     expect(html).toContain("我的解读"); expect(html).not.toContain("<a ");
   });
+  it.each([false, true])("labels the evidenced historical method distinctly without disguising it as current Mei Hua (zh=%s)", async (zh) => {
+    mocks.readings.mockResolvedValue([{ id: "historical-mei", question: "Should I change jobs?", createdAt: new Date("2026-10-31"), method: "mei_hua_current_time",
+      primaryHexagramNumber: 2, primaryName: "The Receptive", lineValues: [8, 6, 8, 8, 8, 8], movingLinePositions: [2], relatingHexagramNumber: 7, relatingName: "The Army" }]);
+    const html = renderToStaticMarkup(await MyReadingsPage({ zh }));
+    expect(html).toContain(zh ? "梅花·当前时间（历史方法）" : "Mei Hua · Current Time (historical)");
+    expect(html).not.toContain("Mei Hua Yi Shu");
+    expect(html).not.toContain("mei_hua_number_time");
+    expect(html).toContain(`${zh ? "/zh" : ""}/readings/result?session=historical-mei`);
+  });
   it("requires the user's session before reading My Readings", async () => {
     mocks.user.mockResolvedValue(null); mocks.readings.mockClear();
     await expect(MyReadingsPage({})).rejects.toThrow("NEXT_REDIRECT:/signin?callbackURL=%2Fmy-readings"); expect(mocks.readings).not.toHaveBeenCalled();

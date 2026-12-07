@@ -1,6 +1,7 @@
 import React from "react";
 import Link from "next/link";
 import type { LineValue } from "@/domain/casting/types";
+import { HISTORICAL_MEI_HUA_METHOD } from "@/domain/generation/deep-reading-history";
 
 export type MyReadingDisplay = {
   id: string;
@@ -34,6 +35,7 @@ function methodLabel(method: string, zh: boolean) {
   if (method === "three_coin") return zh ? "三硬币法" : "Three-Coin Method";
   if (method === "yarrow_stalk") return zh ? "蓍草法" : "Yarrow Stalks";
   if (method === "mei_hua_number_time") return zh ? "梅花易数" : "Mei Hua Yi Shu";
+  if (method === HISTORICAL_MEI_HUA_METHOD) return zh ? "梅花·当前时间（历史方法）" : "Mei Hua · Current Time (historical)";
   if (method === "manual") return zh ? "手动起卦" : "Manual Cast";
   return method;
 }

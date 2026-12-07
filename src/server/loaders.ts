@@ -5,13 +5,17 @@ import { buildHexagramResult } from "@/domain/casting/hexagrams/compute";
 import type { LineValue } from "@/domain/casting/types";
 import { evaluateRisk } from "@/domain/risk/engine";
 import type { CastingSession } from "@/server/repository";
-import type { DeepReadingContextSnapshot } from "@/domain/generation/deep-reading-contract";
-import { decryptDeepReadingContextSnapshot } from "@/server/generation/deep-reading-snapshot";
+import { readingReportSchema } from "@/domain/generation/deep-reading-contract";
+import {
+  HISTORICAL_MEI_HUA_METHOD, HISTORICAL_MEI_HUA_VERSION,
+  type ReadableCastingMethod, type StoredDeepReadingContextSnapshot,
+} from "@/domain/generation/deep-reading-history";
+import { assertHistoricalDeepReadingCastSnapshot, decryptStoredDeepReadingContextSnapshot } from "@/server/generation/deep-reading-snapshot";
 import { calculateDeepReadingContextSnapshotHash } from "@/server/generation/integrity";
 import type { Sql } from "postgres";
 
 export type CastingView = {
-  session: CastingSession;
+  session: Omit<CastingSession, "method"> & { method: ReadableCastingMethod };
   owns: boolean;
   isAuthed: boolean;
   context: string;
@@ -27,10 +31,22 @@ export type CastingView = {
     methodCalculation: unknown;
   } | null;
   preview: { status: string; relevanceStatement: string | null } | null;
-  reading: { status: string; report: Record<string, unknown> | null; id: string | null; snapshot: DeepReadingContextSnapshot | null } | null;
+  reading: { status: string; report: Record<string, unknown> | null; id: string | null; snapshot: StoredDeepReadingContextSnapshot | null } | null;
   steps: { stepKind: string; lineIndex: number; changeIndex: number | null; lineValue: number | null }[];
   clocks: { castingExpired: boolean; revealExpired: boolean };
 };
+
+function readStoredSnapshot(castingId: string, row: Record<string, any>): StoredDeepReadingContextSnapshot {
+  const snapshot = decryptStoredDeepReadingContextSnapshot(castingId, {
+    ciphertext: String(row.snapshot_ciphertext), iv: String(row.snapshot_iv),
+    authTag: String(row.snapshot_auth_tag), encryptionKeyVersion: String(row.snapshot_encryption_key_version),
+  });
+  if (calculateDeepReadingContextSnapshotHash(snapshot) !== String(row.snapshot_hash)) {
+    throw new Error("DEEP_READING_SNAPSHOT_INTEGRITY_INVALID");
+  }
+  assertHistoricalDeepReadingCastSnapshot(snapshot, row);
+  return snapshot;
+}
 
 export async function loadCastingView(castingId: string): Promise<CastingView | null> {
   const user = await getCurrentUser({ allowUnavailable: true });
@@ -100,24 +116,15 @@ export async function loadCastingView(castingId: string): Promise<CastingView | 
         }
       : null;
 
-    let completedSnapshot: DeepReadingContextSnapshot | null = null;
+    let completedSnapshot: StoredDeepReadingContextSnapshot | null = null;
     if (row.reading_output != null && row.snapshot_ciphertext != null) {
-      const snapshot = decryptDeepReadingContextSnapshot(castingId, {
-        ciphertext: String(row.snapshot_ciphertext),
-        iv: String(row.snapshot_iv),
-        authTag: String(row.snapshot_auth_tag),
-        encryptionKeyVersion: String(row.snapshot_encryption_key_version),
-      });
-      if (calculateDeepReadingContextSnapshotHash(snapshot) !== String(row.snapshot_hash)) {
-        throw new Error("DEEP_READING_SNAPSHOT_INTEGRITY_INVALID");
-      }
-      completedSnapshot = snapshot;
+      completedSnapshot = readStoredSnapshot(castingId, row);
     }
     const reading = row.reading_output != null
       ? { status: "completed", report: row.reading_output, id: String(row.reading_job_id ?? ""), snapshot: completedSnapshot }
       : null;
 
-    const session: CastingSession = {
+    const session: CastingView["session"] = {
       id: String(row.id),
       userId: row.user_id ? String(row.user_id) : null,
       anonymousSessionHash: null,
@@ -235,12 +242,19 @@ export async function loadMyReadings(
     const rows = await sql`
       select
         s.id, s.method, s.scene, s.lifecycle, s.risk_status, s.created_at,
-        c.primary_hexagram_number, c.line_values,
+        c.primary_hexagram_number, c.line_values, c.moving_line_positions, c.relating_hexagram_number,
+        c.algorithm_version, c.classic_mapping_version,
         q.id as question_version_id, q.ciphertext as question_ciphertext,
         q.iv as question_iv, q.auth_tag as question_auth_tag,
         q.encryption_key_version as question_encryption_key_version,
         p.casting_id as preview_id,
-        d.casting_id as reading_id
+        d.casting_id as reading_id,
+        case when s.method = ${HISTORICAL_MEI_HUA_METHOD} then d.output end as reading_output,
+        case when s.method = ${HISTORICAL_MEI_HUA_METHOD} then ds.ciphertext end as snapshot_ciphertext,
+        case when s.method = ${HISTORICAL_MEI_HUA_METHOD} then ds.iv end as snapshot_iv,
+        case when s.method = ${HISTORICAL_MEI_HUA_METHOD} then ds.auth_tag end as snapshot_auth_tag,
+        case when s.method = ${HISTORICAL_MEI_HUA_METHOD} then ds.encryption_key_version end as snapshot_encryption_key_version,
+        case when s.method = ${HISTORICAL_MEI_HUA_METHOD} then ds.snapshot_hash end as snapshot_hash
       from casting_sessions s
       inner join cast_results c on c.casting_id = s.id
       left join lateral (
@@ -249,9 +263,12 @@ export async function loadMyReadings(
       ) q on true
       left join preview_results p on p.casting_id = s.id
       left join deep_reading_results d on d.casting_id = s.id
+      left join deep_reading_context_snapshots ds on ds.casting_id = s.id
       where s.user_id = ${user.id} and s.deleted_at is null
         and s.lifecycle = 'revealed'
-        and s.method in ('three_coin', 'yarrow_stalk', 'mei_hua_number_time', 'manual')
+        and (s.method in ('three_coin', 'yarrow_stalk', 'mei_hua_number_time', 'manual')
+          or (s.method = ${HISTORICAL_MEI_HUA_METHOD} and c.algorithm_version = ${HISTORICAL_MEI_HUA_VERSION}
+            and d.schema_version = 'deep-reading-v3'))
       order by s.created_at desc
     ` as Array<Record<string, any>>;
 
@@ -262,11 +279,17 @@ export async function loadMyReadings(
     ).map((r) => {
       const hexNum = Number(r.primary_hexagram_number);
       const lineValues = r.line_values.map((value: unknown) => Number(value)) as LineValue[];
-      const computed = buildHexagramResult({ lineValuesBottomUp: lineValues, method: "three_coin" });
-      const relatingNum = computed.relatingHexagramNumber;
+      let historicalSnapshot: StoredDeepReadingContextSnapshot | null = null;
+      if (r.method === HISTORICAL_MEI_HUA_METHOD) {
+        historicalSnapshot = readStoredSnapshot(String(r.id), r);
+        const report = readingReportSchema.safeParse(r.reading_output);
+        if (!report.success || report.data.readingVariant !== historicalSnapshot.facts.readingVariant) throw new Error("DEEP_READING_REPORT_UNSUPPORTED");
+      }
+      const castFacts = historicalSnapshot?.facts ?? buildHexagramResult({ lineValuesBottomUp: lineValues, method: "three_coin" });
+      const relatingNum = castFacts.relatingHexagramNumber;
       return {
         id: String(r.id),
-        question: r.question_version_id == null ? null : decryptQuestionForGeneration(r),
+        question: historicalSnapshot?.coreQuestionAtCast ?? (r.question_version_id == null ? null : decryptQuestionForGeneration(r)),
         method: String(r.method),
         scene: String(r.scene),
         lifecycle: String(r.lifecycle),
@@ -275,7 +298,7 @@ export async function loadMyReadings(
         primaryHexagramNumber: hexNum,
         primaryName: locale === "zh-Hans" ? hexagramByNumber(hexNum).chineseName : hexagramByNumber(hexNum).englishName,
         lineValues,
-        movingLinePositions: computed.movingLinePositions,
+        movingLinePositions: castFacts.movingLinePositions,
         relatingHexagramNumber: relatingNum,
         relatingName: relatingNum == null ? null : (locale === "zh-Hans" ? hexagramByNumber(relatingNum).chineseName : hexagramByNumber(relatingNum).englishName),
         hasPreview: r.preview_id != null,

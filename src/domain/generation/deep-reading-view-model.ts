@@ -1,7 +1,12 @@
 import {
-  deepReadingContextSnapshotSchema,
   readingReportSchema as activeReadingReportSchema,
 } from "./deep-reading-contract";
+import {
+  storedDeepReadingContextSnapshotSchema,
+  historicalDeepReadingReportSchema,
+  isHistoricalDeepReadingSnapshot,
+  HISTORICAL_THREE_COIN_SNAPSHOT_VERSION,
+} from "./deep-reading-history";
 
 export type AiDeepReadingViewModel = {
   schemaVersion: "ai-deep-reading-view-v1";
@@ -13,11 +18,17 @@ export type AiDeepReadingViewModel = {
   observeSignals: string[];
   nextSteps: string[];
   disclaimer: string;
+  sourceSchemaVersion?: "deep-reading-v2" | "deep-reading-v3";
+  evidenceIds?: string[];
 };
 
 export type DeepReadingPresentationContext = {
   question: string;
   createdAt?: string;
+  readOnly?: true;
+  castMethod?: string;
+  methodVersion?: string;
+  snapshotSchemaVersion?: string;
 };
 
 function compactUnique(items: Array<string | null | undefined>, limit = 3): string[] {
@@ -54,11 +65,17 @@ function splitCoreAnswer(value: string): { lead: string; detail: string } {
 }
 
 export function normalizeDeepReadingContext(snapshot: unknown): DeepReadingPresentationContext | null {
-  const parsed = deepReadingContextSnapshotSchema.safeParse(snapshot);
+  const parsed = storedDeepReadingContextSnapshotSchema.safeParse(snapshot);
   if (!parsed.success) return null;
   return {
     question: parsed.data.coreQuestionAtCast,
     createdAt: parsed.data.snapshotAt,
+    ...(isHistoricalDeepReadingSnapshot(parsed.data) ? {
+      readOnly: true as const,
+      castMethod: parsed.data.castMethod,
+      methodVersion: parsed.data.methodVersion,
+      snapshotSchemaVersion: parsed.data.schemaVersion,
+    } : {}),
   };
 }
 
@@ -66,11 +83,25 @@ export function normalizeDeepReadingViewModel(
   report: unknown,
   snapshot?: unknown,
 ): AiDeepReadingViewModel | null {
-  const parsedSnapshot = deepReadingContextSnapshotSchema.safeParse(snapshot);
+  const parsedSnapshot = storedDeepReadingContextSnapshotSchema.safeParse(snapshot);
+  if (snapshot != null && !parsedSnapshot.success) return null;
   const contextSnapshot = parsedSnapshot.success ? parsedSnapshot.data : null;
 
   const active = activeReadingReportSchema.safeParse(report);
-  if (active.success) {
+  if (active.success && contextSnapshot && isHistoricalDeepReadingSnapshot(contextSnapshot)
+    && active.data.readingVariant !== contextSnapshot.facts.readingVariant) return null;
+  if (active.success && contextSnapshot && isHistoricalDeepReadingSnapshot(contextSnapshot)
+    && contextSnapshot.schemaVersion !== HISTORICAL_THREE_COIN_SNAPSHOT_VERSION) {
+    return {
+      schemaVersion: "ai-deep-reading-view-v1", sourceSchemaVersion: active.data.schemaVersion,
+      coreLead: active.data.directAnswer, coreDetail: "", whyItems: [active.data.whyThisReading],
+      changeItems: active.data.whatMattersMost, actionSignals: active.data.whatMattersMost,
+      observeSignals: [active.data.uncertaintyAndBoundaries], nextSteps: active.data.whatToDoNext,
+      disclaimer: active.data.disclaimer,
+      evidenceIds: active.data.interpretiveBasisReferences.map(({ evidenceId }) => evidenceId),
+    };
+  }
+  if (active.success && contextSnapshot?.schemaVersion !== HISTORICAL_THREE_COIN_SNAPSHOT_VERSION) {
     const core = splitCoreAnswer(active.data.directAnswer);
     return {
       schemaVersion: "ai-deep-reading-view-v1",
@@ -89,6 +120,26 @@ export function normalizeDeepReadingViewModel(
       ], 3),
       nextSteps: compactUnique(active.data.whatToDoNext, 3),
       disclaimer: active.data.disclaimer,
+    };
+  }
+
+  const historical = historicalDeepReadingReportSchema.safeParse(report);
+  if (historical.success && contextSnapshot?.schemaVersion === HISTORICAL_THREE_COIN_SNAPSHOT_VERSION
+    && historical.data.readingVariant === contextSnapshot.facts.readingVariant) {
+    // Retain all v2 text/items, rather than truncating four tensions or five
+    // signals to the current v3 three-item presentation limits.
+    return {
+      schemaVersion: "ai-deep-reading-view-v1",
+      sourceSchemaVersion: historical.data.schemaVersion,
+      coreLead: historical.data.directAnswer,
+      coreDetail: "",
+      whyItems: [historical.data.situationMapping],
+      changeItems: historical.data.keyTensions,
+      actionSignals: [historical.data.conditionalDirection],
+      observeSignals: [...historical.data.signalsToWatch, historical.data.uncertaintyAndBoundaries],
+      nextSteps: [historical.data.practicalReflection],
+      disclaimer: historical.data.disclaimer,
+      evidenceIds: historical.data.interpretiveBasisReferences.map(({ evidenceId }) => evidenceId),
     };
   }
 

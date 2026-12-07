@@ -1,4 +1,5 @@
 import "@/components/public-reading/ritual.css";
+import React from "react";
 import { visualRuntimeAssets } from "@/lib/visual-runtime-assets";
 import { getCurrentUser } from "@/lib/auth/session";
 import { loadCastingView, loadEntitlementBalance } from "@/server/loaders";
@@ -9,6 +10,8 @@ import {
   normalizeDeepReadingContext,
   normalizeDeepReadingViewModel,
 } from "@/domain/generation/deep-reading-view-model";
+import { HISTORICAL_MEI_HUA_METHOD, isHistoricalDeepReadingSnapshot } from "@/domain/generation/deep-reading-history";
+import { HistoricalReading } from "./historical-reading";
 
 // Both pages and all methods share this owner-scoped loader and client.
 export async function ReadingPage({ searchParams, locale = "en", pageMode = "free" }: {
@@ -33,6 +36,16 @@ export async function ReadingPage({ searchParams, locale = "en", pageMode = "fre
       : Promise.resolve(null),
   ]);
   const result = castingView?.result;
+  const initialDeepReadingViewModel = castingView?.reading?.report
+    ? normalizeDeepReadingViewModel(castingView.reading.report, castingView.reading.snapshot)
+    : null;
+  const initialDeepReadingContext = normalizeDeepReadingContext(castingView?.reading?.snapshot);
+  const snapshot = castingView?.reading?.snapshot;
+  if (snapshot && isHistoricalDeepReadingSnapshot(snapshot)) {
+    if (!castingView?.owns || !initialDeepReadingViewModel) throw new Error("DEEP_READING_REPORT_UNSUPPORTED");
+    return <HistoricalReading castingId={castingView.session.id} snapshot={snapshot} model={initialDeepReadingViewModel} locale={locale} pageMode={pageMode} />;
+  }
+  if (castingView?.session.method === HISTORICAL_MEI_HUA_METHOD) throw new Error("DEEP_READING_CONTEXT_SNAPSHOT_REQUIRED");
   const initialInterpretationBundles = pageMode === "free" && result ? {
     primary: await loadHexagramInterpretation(result.primaryHexagramNumber),
     relating: result.relatingHexagramNumber === null ? null : await loadHexagramInterpretation(result.relatingHexagramNumber),
@@ -41,10 +54,6 @@ export async function ReadingPage({ searchParams, locale = "en", pageMode = "fre
     result.primaryHexagramNumber,
     ...(result.relatingHexagramNumber === null ? [] : [result.relatingHexagramNumber]),
   ]) : undefined;
-  const initialDeepReadingViewModel = castingView?.reading?.report
-    ? normalizeDeepReadingViewModel(castingView.reading.report, castingView.reading.snapshot)
-    : null;
-  const initialDeepReadingContext = normalizeDeepReadingContext(castingView?.reading?.snapshot);
   const client = <ReadingResultClient pageMode={pageMode} locale={locale} initialSessionId={sessionId}
     initialUser={user ? {id:user.id,email:user.email} : null} initialCredits={balance.available}
     initialInterpretationBundles={initialInterpretationBundles} initialLocalizedContent={initialLocalizedContent}

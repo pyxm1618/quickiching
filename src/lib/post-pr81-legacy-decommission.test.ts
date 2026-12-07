@@ -20,6 +20,8 @@ const RETIRED_RUNTIME_MARKERS = [
 ] as const;
 
 const RUNTIME_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".css"]);
+const READ_ONLY_CONTRACT_MARKERS = new Set<string>(["deep-reading-context-v1", "mei_hua_current_time"]);
+const READ_ONLY_CONTRACT_FILE = "src/domain/generation/deep-reading-history.ts";
 
 async function sourceFiles(root: string): Promise<string[]> {
   const result: string[] = [];
@@ -37,7 +39,7 @@ async function sourceFiles(root: string): Promise<string[]> {
 }
 
 describe("post-PR81 runtime legacy decommission", () => {
-  it("keeps retired browser, deep-reading, Mei Hua, and fingerprint compatibility out of runtime and scripts", async () => {
+  it("keeps retired compatibility out of runtime except the two evidenced stored-read contracts", async () => {
     const files = [
       ...await sourceFiles(path.join(process.cwd(), "src")),
       ...await sourceFiles(path.join(process.cwd(), "scripts")),
@@ -47,11 +49,24 @@ describe("post-PR81 runtime legacy decommission", () => {
     for (const file of files) {
       const content = await readFile(file, "utf8");
       for (const marker of RETIRED_RUNTIME_MARKERS) {
+        if (path.relative(process.cwd(), file) === READ_ONLY_CONTRACT_FILE && READ_ONLY_CONTRACT_MARKERS.has(marker)) continue;
         if (content.includes(marker)) violations.push(`${path.relative(process.cwd(), file)}: ${marker}`);
       }
     }
 
     expect(violations).toEqual([]);
+  });
+
+  it("keeps historical read schemas out of reservation and workflow generation paths", async () => {
+    const service = await readFile(path.join(process.cwd(), "src/server/generation/deep-reading-service.ts"), "utf8");
+    const requestPath = service.slice(service.indexOf("async requestDeepReading("), service.indexOf("async getDeepReadingStatus("));
+    expect(requestPath).not.toContain("decryptStoredDeepReadingContextSnapshot");
+    expect(requestPath).toContain("activeDeepReadingContextSnapshotSchema.parse");
+    const steps = await readFile(path.join(process.cwd(), "src/server/workflows/deep-reading-steps.ts"), "utf8");
+    expect(steps).not.toContain("deep-reading-history");
+    expect(steps).not.toContain("decryptStoredDeepReadingContextSnapshot");
+    const crypto = await readFile(path.join(process.cwd(), "src/server/generation/deep-reading-snapshot.ts"), "utf8");
+    expect(crypto).toContain("deepReadingContextSnapshotSchema.safeParse(decryptStoredDeepReadingContextSnapshot");
   });
 
   it("keeps question_locks out of application runtime; migration history remains the only schema record", async () => {
