@@ -88,14 +88,14 @@ let snapshotPresent: boolean;
 const workflowStarter = { startDeepReadingWorkflow: vi.fn() };
 const begin = vi.fn(async (callback: (transaction: Sql) => Promise<unknown>) => callback(mocks.sql as unknown as Sql));
 
-function storeSnapshot(snapshot: Record<string, any> = historicalSnapshot, report: unknown = historicalReport) {
-  const encrypted = encryptJsonWithKeyMaterial(snapshot, "deep-reading-context-snapshot", "v1", "history-regression-encryption-material", castingId);
+function storeSnapshot(snapshot: Record<string, any> = historicalSnapshot, report: unknown = historicalReport, storedCastingId = castingId) {
+  const encrypted = encryptJsonWithKeyMaterial(snapshot, "deep-reading-context-snapshot", "v1", "history-regression-encryption-material", storedCastingId);
   row = {
-    id: castingId, user_id: "history-owner", deleted_at: null, lifecycle: "revealed", risk_status: "allowed", scene: "career", generation_epoch: 0,
+    id: storedCastingId, user_id: "history-owner", deleted_at: null, lifecycle: "revealed", risk_status: "allowed", scene: "career", generation_epoch: 0,
     method: snapshot.castMethod, algorithm_version: snapshot.methodVersion, classic_mapping_version: "king-wen-v1",
     line_values: snapshot.facts.lineValuesBottomUp, primary_hexagram_number: 2, moving_line_positions: [2], relating_hexagram_number: 7,
     created_at: new Date("2026-10-31T06:25:00Z"), updated_at: new Date("2026-10-31T06:25:44.470Z"),
-    question_version_id: "question-1", reading_id: castingId, reading_job_id: "job-completed", reading_output: report, output: report,
+    question_version_id: "question-1", reading_id: storedCastingId, reading_job_id: "job-completed", reading_output: report, output: report,
     schema_version: (report as { schemaVersion?: string })?.schemaVersion,
     ciphertext: encrypted.data, iv: encrypted.iv, auth_tag: encrypted.tag, encryption_key_version: encrypted.v,
     snapshot_ciphertext: encrypted.data, snapshot_iv: encrypted.iv, snapshot_auth_tag: encrypted.tag, snapshot_encryption_key_version: encrypted.v,
@@ -167,6 +167,43 @@ describe("delivered Deep Reading historical read-only regression", () => {
     expect(readings).toHaveLength(1);
     expect(readings[0]).toMatchObject({ method: "mei_hua_current_time", primaryHexagramNumber: 2, relatingHexagramNumber: 7, lineValues: [8, 6, 8, 8, 8, 8], hasReading: true });
     expect(row).toEqual(before);
+  });
+
+  it("keeps valid historical records visible when one record fails decryption, integrity or contract validation", async () => {
+    const validRows = ["10000000-0000-4000-8000-000000000002", "10000000-0000-4000-8000-000000000003"].map((id) => {
+      storeSnapshot(historicalSnapshot, historicalReport, id);
+      return structuredClone(row);
+    });
+    const originalSql = mocks.sql.getMockImplementation()!;
+    for (const damage of [
+      () => { row.ciphertext = row.snapshot_ciphertext = "invalid-ciphertext"; },
+      () => { row.encryption_key_version = row.snapshot_encryption_key_version = "missing-version"; },
+      () => { row.snapshot_hash = "invalid-snapshot-mac"; },
+      () => storeSnapshot({ ...historicalSnapshot, coreQuestionAtCast: "Short" }),
+      () => storeSnapshot(historicalSnapshot, { ...historicalReport, directAnswer: "Short" }),
+    ]) {
+      storeSnapshot();
+      damage();
+      const mixedRows = [validRows[0], row, validRows[1]];
+      const before = structuredClone(mixedRows);
+      mocks.sql.mockImplementation(async (parts: TemplateStringsArray, ...values: unknown[]) => {
+        if (parts.join("?").toLowerCase().includes("from casting_sessions s")) {
+          return values.includes("history-owner") ? mixedRows : [];
+        }
+        return originalSql(parts, ...values);
+      });
+      const readings = await loadMyReadings({ id: "history-owner", email: "owner@example.test" });
+      expect(readings.map(({ id }) => id)).toEqual(validRows.map(({ id }) => id));
+      for (const reading of readings) expect(reading).toMatchObject({ method: "mei_hua_current_time",
+        question: historicalSnapshot.coreQuestionAtCast, primaryHexagramNumber: 2, relatingHexagramNumber: 7,
+        lineValues: [8, 6, 8, 8, 8, 8], movingLinePositions: [2], hasReading: true });
+      expect((await getReport()).status).toBe(500);
+      await expect(ReadingPage({ pageMode: "deep", searchParams: Promise.resolve({ session: castingId }) })).rejects.toThrow();
+      expect(mixedRows).toEqual(before);
+    }
+    expect(begin).not.toHaveBeenCalled();
+    expect(workflowStarter.startDeepReadingWorkflow).not.toHaveBeenCalled();
+    expect(mocks.sql.mock.calls.every(([parts]) => parts.join("?").trim().startsWith("select"))).toBe(true);
   });
 
   it("restores the owner-scoped page loader without re-signing or rewriting the snapshot", async () => {
@@ -315,7 +352,7 @@ describe("delivered Deep Reading historical read-only regression", () => {
   it("rejects a structurally valid historical report whose variant contradicts the sealed cast", async () => {
     storeSnapshot(historicalSnapshot, { ...historicalReport, readingVariant: "still_hexagram" });
     expect((await getReport()).status).toBe(500);
-    await expect(loadMyReadings({ id: "history-owner", email: "owner@example.test" })).rejects.toThrow("DEEP_READING_REPORT_UNSUPPORTED");
+    await expect(loadMyReadings({ id: "history-owner", email: "owner@example.test" })).resolves.toEqual([]);
   });
 
   it("does not relax active facts, active snapshots or generation for the retired method", async () => {

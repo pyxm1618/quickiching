@@ -276,18 +276,28 @@ export async function loadMyReadings(
     return rows.filter((r) => Array.isArray(r.line_values) && r.line_values.length === 6
       && r.line_values.every((value: unknown) => typeof value === "number" && [6, 7, 8, 9].includes(value))
       && Number.isInteger(r.primary_hexagram_number) && r.primary_hexagram_number >= 1 && r.primary_hexagram_number <= 64
-    ).map((r) => {
+    ).flatMap((r) => {
       const hexNum = Number(r.primary_hexagram_number);
       const lineValues = r.line_values.map((value: unknown) => Number(value)) as LineValue[];
       let historicalSnapshot: StoredDeepReadingContextSnapshot | null = null;
       if (r.method === HISTORICAL_MEI_HUA_METHOD) {
-        historicalSnapshot = readStoredSnapshot(String(r.id), r);
-        const report = readingReportSchema.safeParse(r.reading_output);
-        if (!report.success || report.data.readingVariant !== historicalSnapshot.facts.readingVariant) throw new Error("DEEP_READING_REPORT_UNSUPPORTED");
+        try {
+          historicalSnapshot = readStoredSnapshot(String(r.id), r);
+          const report = readingReportSchema.safeParse(r.reading_output);
+          if (!report.success || report.data.readingVariant !== historicalSnapshot.facts.readingVariant) throw new Error("DEEP_READING_REPORT_UNSUPPORTED");
+        } catch (error) {
+          // Keep invalid historical entries inaccessible without failing the owner's entire list.
+          if (error instanceof Error && [
+            "QUESTION_KEY_UNAVAILABLE", "DEEP_READING_SNAPSHOT_INVALID",
+            "DEEP_READING_SNAPSHOT_INTEGRITY_INVALID", "DEEP_READING_CAST_SNAPSHOT_MISMATCH",
+            "DEEP_READING_REPORT_UNSUPPORTED",
+          ].includes(error.message)) return [];
+          throw error;
+        }
       }
       const castFacts = historicalSnapshot?.facts ?? buildHexagramResult({ lineValuesBottomUp: lineValues, method: "three_coin" });
       const relatingNum = castFacts.relatingHexagramNumber;
-      return {
+      return [{
         id: String(r.id),
         question: historicalSnapshot?.coreQuestionAtCast ?? (r.question_version_id == null ? null : decryptQuestionForGeneration(r)),
         method: String(r.method),
@@ -303,7 +313,7 @@ export async function loadMyReadings(
         relatingName: relatingNum == null ? null : (locale === "zh-Hans" ? hexagramByNumber(relatingNum).chineseName : hexagramByNumber(relatingNum).englishName),
         hasPreview: r.preview_id != null,
         hasReading: r.reading_id != null,
-      };
+      }];
     });
   }
 
