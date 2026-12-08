@@ -8,6 +8,7 @@ import {
   type ActiveDeepReadingContextSnapshot,
   type DeepReadingContextSnapshot,
 } from "@/domain/generation/deep-reading-contract";
+import { HISTORICAL_MEI_HUA_METHOD, type StoredDeepReadingContextSnapshot } from "@/domain/generation/deep-reading-history";
 import { evaluateRisk } from "@/domain/risk/engine";
 import { normalizeScene } from "@/domain/casting/types";
 import { buildDeepReadingKnowledgeBundle } from "./deep-reading-knowledge";
@@ -17,6 +18,8 @@ import {
 } from "./integrity";
 import {
   decryptDeepReadingContextSnapshot,
+  decryptStoredDeepReadingContextSnapshot,
+  assertHistoricalDeepReadingCastSnapshot,
   encryptDeepReadingContextSnapshot,
 } from "./deep-reading-snapshot";
 import { decryptQuestionForGeneration } from "./question-crypto";
@@ -38,7 +41,7 @@ export type DeepReadingRequestResult = {
 export type DeepReadingStatusResult = {
   status: "not_started" | "queued" | "running" | "completed" | "failed" | "timed_out";
   output?: unknown;
-  snapshot?: DeepReadingContextSnapshot;
+  snapshot?: StoredDeepReadingContextSnapshot;
   errorCode?: string;
   availableCredits?: number;
 };
@@ -534,7 +537,11 @@ export function createDeepReadingService(dependencies: {
       if (!userRows[0]) throw new Error("USER_NOT_FOUND");
 
       const sessionRows = await sql`
-        select id, user_id, deleted_at from casting_sessions where id = ${castingId} limit 1
+        select c.id, c.user_id, c.deleted_at, c.method,
+          r.algorithm_version, r.classic_mapping_version, r.line_values, r.primary_hexagram_number,
+          r.moving_line_positions, r.relating_hexagram_number
+        from casting_sessions c left join cast_results r on r.casting_id = c.id
+        where c.id = ${castingId} limit 1
       ` as Row[];
       if (!sessionRows[0] || String(sessionRows[0].user_id) !== userId || sessionRows[0].deleted_at != null) {
         throw new Error("CASTING_NOT_FOUND");
@@ -546,10 +553,10 @@ export function createDeepReadingService(dependencies: {
           select ciphertext, iv, auth_tag, encryption_key_version, snapshot_hash
           from deep_reading_context_snapshots where casting_id = ${castingId} limit 1
         ` as Row[];
-        let snapshot: DeepReadingContextSnapshot | undefined;
+        let snapshot: StoredDeepReadingContextSnapshot | undefined;
         if (snapshotRows[0]) {
           const row = snapshotRows[0];
-          snapshot = decryptDeepReadingContextSnapshot(castingId, {
+          snapshot = decryptStoredDeepReadingContextSnapshot(castingId, {
             ciphertext: String(row.ciphertext),
             iv: String(row.iv),
             authTag: String(row.auth_tag),
@@ -558,6 +565,9 @@ export function createDeepReadingService(dependencies: {
           if (calculateDeepReadingContextSnapshotHash(snapshot, env) !== String(row.snapshot_hash)) {
             throw new Error("DEEP_READING_SNAPSHOT_INTEGRITY_INVALID");
           }
+          assertHistoricalDeepReadingCastSnapshot(snapshot, sessionRows[0]);
+        } else if (sessionRows[0].method === HISTORICAL_MEI_HUA_METHOD) {
+          throw new Error("DEEP_READING_CONTEXT_SNAPSHOT_REQUIRED");
         }
         return { status: "completed", output: resultRows[0].output, snapshot, availableCredits: await loadAvailableCredits(userId) };
       }

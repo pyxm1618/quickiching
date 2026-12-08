@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import postgres from "postgres";
 import { randomUUID } from "node:crypto";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -6,11 +6,16 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { databaseSchema } from "@/server/db/schema";
 import { encryptQuestionForStorage } from "./question-crypto";
 import { decryptDeepReadingContextSnapshot } from "./deep-reading-snapshot";
-import { resultIntegrityHmac } from "./integrity";
+import { calculateDeepReadingContextSnapshotHash, calculateDeepReadingResultIntegrity, resultIntegrityHmac } from "./integrity";
 import type { DeterministicFacts } from "@/domain/generation/schemas";
 import { createDeepReadingService, DeepReadingService } from "./deep-reading-service";
 import { PostgresRefundRepository } from "@/server/refunds/postgres-refund-repository";
-import { loadPostgresEntitlementBalance } from "@/server/loaders";
+import { loadMyReadings, loadPostgresEntitlementBalance } from "@/server/loaders";
+import { closeCommercialDatabaseConnection } from "@/server/db/client";
+import { encryptJsonWithKeyMaterial } from "@/lib/crypto";
+import { buildDeepReadingKnowledgeBundle } from "./deep-reading-knowledge";
+import { normalizeDeepReadingViewModel } from "@/domain/generation/deep-reading-view-model";
+import type { StoredDeepReadingContextSnapshot } from "@/domain/generation/deep-reading-history";
 
 const databaseURL = process.env.TEST_DATABASE_URL;
 if (!databaseURL) throw new Error("TEST_DATABASE_URL is required for PostgreSQL integration tests");
@@ -49,7 +54,7 @@ async function seedCastFacts(castingId: string, now: string, facts = castFacts, 
       casting_id, line_values, primary_hexagram_number, moving_line_positions, relating_hexagram_number,
       method_calculation, algorithm_version, classic_mapping_version, result_hmac, result_hmac_key_version, created_at
     ) values (
-      ${castingId}, ${facts.lineValuesBottomUp}, ${facts.primaryHexagramNumber}, ${facts.movingLinePositions}, null,
+      ${castingId}, ${facts.lineValuesBottomUp}, ${facts.primaryHexagramNumber}, ${facts.movingLinePositions}, ${facts.relatingHexagramNumber},
       ${JSON.stringify(methodCalculation)}::jsonb, ${facts.algorithmVersion}, ${facts.classicMappingVersion}, ${resultHmac}, 'v1', ${now}
     )
   `;
@@ -74,6 +79,7 @@ async function seedDeepReadingCandidateWithCredit(
   method: DeterministicFacts["method"] = "three_coin",
   manualMode: "line-values" | "primary-changing" = "line-values",
   expiringSoon = false,
+  sealedFacts?: DeterministicFacts,
 ) {
   const orderId = randomUUID();
   const batchId = randomUUID();
@@ -98,9 +104,9 @@ async function seedDeepReadingCandidateWithCredit(
   `;
   await sql`
     insert into casting_sessions (id, user_id, method, lifecycle, risk_status, scene, interpretation_goal, created_at, updated_at)
-    values (${castingId}, ${userId}, ${method}, 'revealed', 'allowed', 'career', 'guidance', ${now}, ${now})
+    values (${castingId}, ${userId}, ${sealedFacts?.method ?? method}, 'revealed', 'allowed', 'career', 'guidance', ${now}, ${now})
   `;
-  const facts = method === "manual" ? manualCastFacts : { ...castFacts, method };
+  const facts = sealedFacts ?? (method === "manual" ? manualCastFacts : { ...castFacts, method });
   const methodCalculation = method === "manual"
     ? manualMode === "primary-changing"
       ? {
@@ -115,6 +121,76 @@ async function seedDeepReadingCandidateWithCredit(
   await seedCastFacts(castingId, now, facts, methodCalculation);
   await seedQuestionVersion(castingId, "What should I focus on in this transition?", now);
   return { orderId, batchId, castingId, facts };
+}
+
+// Synthetic contract fixtures in the temporary PostgreSQL cluster only. No
+// provider call, production grant or application generation request is used.
+async function seedDeliveredHistoricalReading(kind: "mei-v3" | "three-coin-v2", tamperedSnapshotHash = false) {
+  const userId = `historical-${randomUUID()}`;
+  const method = kind === "mei-v3" ? "mei_hua_current_time" : "three_coin";
+  const algorithmVersion = kind === "mei-v3" ? "mei-hua-gregorian-current-time-v2" : "three-coin-v1";
+  const facts = { method, algorithmVersion, classicMappingVersion: "king-wen-v1",
+    lineValuesBottomUp: [8, 6, 8, 8, 8, 8], primaryHexagramNumber: 2, movingLinePositions: [2], relatingHexagramNumber: 7, readingVariant: "standard" as const };
+  const fixture = await seedDeepReadingCandidateWithCredit(userId, "three_coin", "line-values", false, facts as DeterministicFacts);
+  const { castingId, batchId, orderId } = fixture;
+  const jobId = randomUUID();
+  const reservationId = randomUUID();
+  // Knowledge lookup depends on the six sealed lines, not on generating or
+  // converting a historical casting method. The stored facts stay unchanged.
+  const knowledge = await buildDeepReadingKnowledgeBundle({ ...facts, method: "three_coin" } as DeterministicFacts);
+  const snapshot = {
+    schemaVersion: kind === "mei-v3" ? "deep-reading-context-v2" : "deep-reading-context-v1",
+    coreQuestionAtCast: "What should I focus on in this transition?", scene: "career", castMethod: method, methodVersion: algorithmVersion,
+    facts, snapshotAt: "2026-10-31T06:25:27.538Z", knowledgeVersion: knowledge.version,
+    risk: { status: "allowed", ruleVersion: "risk-v3", reasonCode: "none" }, knowledge,
+    ...(kind === "mei-v3" ? { locale: "en" } : { context: { contextNotes: "I am considering a reversible next step in this transition.",
+      options: [], constraints: [], concerns: [], interpretationGoal: "what_do_i_need_to_see_clearly", locale: "en" } }),
+  } as StoredDeepReadingContextSnapshot;
+  const text = "The next step should depend on dependable commitments and observable conditions, not assumptions about another person's future choices.";
+  const output = { schemaVersion: kind === "mei-v3" ? "deep-reading-v3" : "deep-reading-v2", readingVariant: "standard",
+    directAnswer: text, uncertaintyAndBoundaries: text, interpretiveBasisReferences: [{ evidenceId: knowledge.evidence[0].id }],
+    disclaimer: "Use this report as reflective guidance, not a certain prediction or professional advice.",
+    ...(kind === "mei-v3" ? { whyThisReading: text, whatMattersMost: ["Check dependable support before committing to a larger change."], whatToDoNext: ["Choose one reversible action and review the evidence it provides."] }
+      : { situationMapping: text, keyTensions: ["Check dependable support before committing to a larger change."], conditionalDirection: text,
+        signalsToWatch: ["Look for concrete commitments and observable follow-through."], practicalReflection: text }),
+  };
+  const encrypted = encryptJsonWithKeyMaterial(snapshot, "deep-reading-context-snapshot", "v1", "deep-reading-question-fixture-key", castingId);
+  const snapshotHash = calculateDeepReadingContextSnapshotHash(snapshot, integrationEnv);
+  const reportMac = calculateDeepReadingResultIntegrity({ castingId, jobId, reservationId, output, facts: facts as DeterministicFacts,
+    schemaVersion: output.schemaVersion, promptVersion: "history-fixture", provider: "fixture", model: "fixture" }, integrationEnv);
+  await sql.begin(async (tx) => {
+    await tx`insert into deep_reading_context_snapshots (casting_id, ciphertext, iv, auth_tag, encryption_key_version, snapshot_hash)
+      values (${castingId}, ${encrypted.data}, ${encrypted.iv}, ${encrypted.tag}, 'v1', ${tamperedSnapshotHash ? "tampered-history-mac" : snapshotHash})`;
+    await tx`insert into generation_jobs (id, casting_id, kind, status, generation_epoch, idempotency_key, input_snapshot_hash, timeout_at)
+      values (${jobId}, ${castingId}, 'deep_reading', 'running', 0, ${`history:${jobId}`}, ${snapshotHash}, clock_timestamp() - interval '1 day')`;
+    await tx`insert into entitlement_reservations (id, batch_id, user_id, casting_id, job_id, status, lease_token, lease_expires_at, expires_at)
+      values (${reservationId}, ${batchId}, ${userId}, ${castingId}, ${jobId}, 'reserved', ${randomUUID()}, clock_timestamp() + interval '5 minutes', clock_timestamp() + interval '1 year')`;
+    await tx`insert into generation_output_reviews (id, job_id, casting_id, kind, status, reason_codes, reviewer_model_version, schema_valid, safety_pass, fact_consistency_pass)
+      values (${randomUUID()}, ${jobId}, ${castingId}, 'deep_reading', 'pass', '[]'::jsonb, 'reviewer-v1', 'true', 'true', 'true')`;
+    await tx`insert into deep_reading_results (casting_id, job_id, reservation_id, output, schema_version, prompt_version, provider, model, integrity_hash, integrity_key_version)
+      values (${castingId}, ${jobId}, ${reservationId}, ${JSON.stringify(output)}::jsonb, ${output.schemaVersion}, 'history-fixture', 'fixture', 'fixture', ${reportMac.hmac}, ${reportMac.version})`;
+    await tx`update generation_jobs set status='completed', completed_at=clock_timestamp() where id=${jobId}`;
+    await tx`update entitlement_reservations set status='consumed', lease_token=null, lease_expires_at=null where id=${reservationId}`;
+    await tx`update entitlement_batches set quantity_available=0, quantity_consumed=1 where id=${batchId}`;
+    await tx`insert into entitlement_ledger (id, batch_id, order_id, action, quantity, business_key)
+      values (${randomUUID()}, ${batchId}, ${orderId}, 'consume', 1, ${`consume:${reservationId}`})`;
+    await tx`insert into workflow_runs (id, workflow_name, idempotency_key, entity_type, entity_id, status)
+      values (${randomUUID()}, 'deep_reading', ${`history:${jobId}`}, 'casting', ${castingId}, 'completed')`;
+  });
+  return { userId, castingId, batchId, snapshot, output };
+}
+
+async function historicalReadingState(castingId: string, batchId: string) {
+  return (await sql`select to_jsonb(c) as session, to_jsonb(r) as cast_result, to_jsonb(d) as report, to_jsonb(s) as snapshot,
+    to_jsonb(j) as job, to_jsonb(e) as reservation, to_jsonb(b) as batch,
+    (select jsonb_agg(l order by l.id) from entitlement_ledger l where l.batch_id=${batchId}) as ledger,
+    (select jsonb_agg(w order by w.id) from workflow_runs w where w.entity_id=${castingId}) as workflows,
+    (select count(*)::int from generation_jobs where casting_id=${castingId}) as jobs,
+    (select count(*)::int from entitlement_reservations where casting_id=${castingId}) as reservations
+    from casting_sessions c join cast_results r on r.casting_id=c.id join deep_reading_results d on d.casting_id=c.id
+    join deep_reading_context_snapshots s on s.casting_id=c.id join generation_jobs j on j.id=d.job_id
+    join entitlement_reservations e on e.id=d.reservation_id join entitlement_batches b on b.id=e.batch_id
+    where c.id=${castingId}`)[0];
 }
 
 describe("CP5C Paid Deep Reading Service & Entitlement Flow (PostgreSQL)", () => {
@@ -616,6 +692,51 @@ describe("CP5C Paid Deep Reading Service & Entitlement Flow (PostgreSQL)", () =>
       select count(*)::int as count from entitlement_ledger where business_key = ${`release:${requested.reservationId}`}
     `;
     expect(releaseRows[0]?.count).toBe(0);
+  });
+
+  it.each(["mei-v3", "three-coin-v2"] as const)("reads delivered historical %s using real PostgreSQL with no writes, new jobs or credit changes", async (kind) => {
+    const fixture = await seedDeliveredHistoricalReading(kind);
+    const before = await historicalReadingState(fixture.castingId, fixture.batchId);
+    const start = vi.fn();
+    await sql.begin("read only", async (tx) => {
+      const reader = createDeepReadingService({ sql: tx as unknown as postgres.Sql, env: integrationEnv,
+        workflowStarter: { startDeepReadingWorkflow: start } });
+      const first = await reader.getDeepReadingStatus(fixture);
+      expect(first).toMatchObject({ status: "completed", snapshot: fixture.snapshot, output: fixture.output, availableCredits: 0 });
+      expect(normalizeDeepReadingViewModel(first.output, first.snapshot)?.sourceSchemaVersion).toBe(fixture.output.schemaVersion);
+      await expect(reader.getDeepReadingStatus(fixture)).resolves.toEqual(first);
+      await expect(reader.getDeepReadingStatus({ userId: userOneId, castingId: fixture.castingId })).rejects.toThrow("CASTING_NOT_FOUND");
+    });
+    try {
+      vi.stubEnv("DATABASE_ADAPTER_MODE", "postgres");
+      vi.stubEnv("DATABASE_URL", databaseURL);
+      vi.stubEnv("QUESTION_ENCRYPTION_KEYS", integrationEnv.QUESTION_ENCRYPTION_KEYS);
+      vi.stubEnv("RESULT_INTEGRITY_KEYS", integrationEnv.RESULT_INTEGRITY_KEYS);
+      const readings = await loadMyReadings({ id: fixture.userId, email: "history@example.test" });
+      expect(readings).toHaveLength(1);
+      expect(readings[0]).toMatchObject({ id: fixture.castingId, method: fixture.snapshot.castMethod,
+        primaryHexagramNumber: 2, movingLinePositions: [2], relatingHexagramNumber: 7, lineValues: [8, 6, 8, 8, 8, 8], hasReading: true });
+      expect(readings[0].question).toBe(fixture.snapshot.coreQuestionAtCast);
+    } finally {
+      vi.unstubAllEnvs();
+      await closeCommercialDatabaseConnection();
+    }
+    await expect(deepReadingService.requestDeepReading(fixture)).rejects.toThrow();
+    expect(start).not.toHaveBeenCalled();
+    expect(await historicalReadingState(fixture.castingId, fixture.batchId)).toEqual(before);
+  });
+
+  it("rejects a historical snapshot with a modified stored MAC in real PostgreSQL", async () => {
+    const fixture = await seedDeliveredHistoricalReading("mei-v3", true);
+    await expect(sql`update deep_reading_context_snapshots set snapshot_hash='another-mac' where casting_id=${fixture.castingId}`)
+      .rejects.toThrow("DEEP_READING_CONTEXT_SNAPSHOT_IMMUTABLE");
+    const before = await historicalReadingState(fixture.castingId, fixture.batchId);
+    await sql.begin("read only", async (tx) => {
+      const reader = createDeepReadingService({ sql: tx as unknown as postgres.Sql, env: integrationEnv,
+        workflowStarter: { startDeepReadingWorkflow: vi.fn() } });
+      await expect(reader.getDeepReadingStatus(fixture)).rejects.toThrow("DEEP_READING_SNAPSHOT_INTEGRITY_INVALID");
+    });
+    expect(await historicalReadingState(fixture.castingId, fixture.batchId)).toEqual(before);
   });
 
   it("rejects casting that is not in revealed lifecycle", async () => {

@@ -1,4 +1,5 @@
 import "@/components/public-reading/ritual.css";
+import React from "react";
 import { ResultChoiceClient } from "@/components/reading-result/result-choice-client";
 import { loadCastingView } from "@/server/loaders";
 import {
@@ -8,6 +9,8 @@ import {
 } from "@/lib/reading-identity";
 import type { PublicReading } from "@/domain/public-reading/types";
 import { visualRuntimeAssets } from "@/lib/visual-runtime-assets";
+import { redirect } from "next/navigation";
+import { HISTORICAL_MEI_HUA_METHOD, isHistoricalDeepReadingSnapshot } from "@/domain/generation/deep-reading-history";
 
 const RESULT_CHOICE_PRELOADS = [
   "/result-choice/question-banner.avif",
@@ -32,6 +35,10 @@ export async function ResultChoicePage({
     const castingView = await loadCastingView(sessionId);
     const result = castingView?.result;
     if (castingView?.owns && result && Array.isArray(result.lineValues) && result.lineValues.length === 6) {
+      const snapshot = castingView.reading?.snapshot;
+      if (castingView.session.method === HISTORICAL_MEI_HUA_METHOD || (snapshot && isHistoricalDeepReadingSnapshot(snapshot))) {
+        redirect(`${locale === "zh-Hans" ? "/zh" : ""}/readings/result?session=${encodeURIComponent(castingView.session.id)}`);
+      }
       try {
         initialReading = publicReadingFromServerCast({
           castingId: castingView.session.id,

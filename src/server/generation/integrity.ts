@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { hmacWithKeyMaterial, verifyHmacWithKeyMaterial } from "@/lib/crypto";
 import type { DeterministicFacts } from "@/domain/generation/schemas";
 import type { DeepReadingContextSnapshot } from "@/domain/generation/deep-reading-contract";
+import type { StoredDeepReadingContextSnapshot } from "@/domain/generation/deep-reading-history";
 import type { PreviewGenerationContext } from "./types";
 
 type VersionedKey = { version: string; material: string };
@@ -114,7 +115,7 @@ export function calculateDeepReadingInputSnapshotHash(input: {
 }
 
 export function calculateDeepReadingContextSnapshotHash(
-  snapshot: DeepReadingContextSnapshot,
+  snapshot: DeepReadingContextSnapshot | StoredDeepReadingContextSnapshot,
   env: Record<string, string | undefined> = process.env,
 ): string {
   const key = parseKeys(env.RESULT_INTEGRITY_KEYS)[0];
