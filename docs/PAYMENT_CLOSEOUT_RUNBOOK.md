@@ -94,9 +94,9 @@ Only the worker that wins this fence may call the provider. Concurrent workers a
 
 The stable local refund intent UUID is sent as `refundTicketMerchantExternalId` and in Quick I Ching refund metadata. A confirmed provider response stores Waffo's refund-ticket ID but is not treated as final settlement unless provider state is final.
 
-Waffo Pancake TS `0.19.1` uses the customer-session HTTP client for `createRefundTicket`; that customer refund path does not send a gateway `X-Idempotency-Key`. Quick therefore enforces its own durable one-shot fence and classifies write outcomes conservatively:
+Waffo refund creation requires Merchant API Key authentication, not the SDK customer-session `createRefundTicket` path. Quick uses the pinned Pancake TS `0.19.1` merchant transport for the signed REST request, without a gateway `X-Idempotency-Key`. The API Key determines test/prod scope; an `X-Environment` header cannot switch a merchant key's environment. Quick retains its durable one-shot fence and classifies write outcomes conservatively:
 
-- **A — definitely not dispatched:** authoritative payment/session preflight fails before the refund endpoint, or SDK-local validation fails before network dispatch. The local fence may be reset to `not_started / attempt=0`, permitting a later explicitly safe retry.
+- **A — definitely not dispatched:** authoritative payment/merchant-client preflight fails before the refund endpoint, or local request validation fails before network dispatch. A remote error labelled `sdk` is not proof of local validation. The local fence may be reset to `not_started / attempt=0`, permitting a later explicitly safe retry.
 - **B — definite provider rejection:** a structured non-retryable provider 4xx response proves rejection. The intent becomes terminal `failed`; the original provider-write attempt remains recorded and no automatic second POST is allowed.
 - **C — possibly dispatched / unknown:** network errors, non-JSON responses, 5xx, timeout-like/conflict/rate-limit responses, or any contract/persistence failure after the refund endpoint may have accepted the request. The intent becomes `ambiguous / reconciliation_required`; every later worker is provider-read only.
 

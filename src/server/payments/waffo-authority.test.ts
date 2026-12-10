@@ -15,7 +15,7 @@ const config = {
 
 function payment(overrides: Record<string, unknown> = {}) {
   return {
-    id: "PAY_test",
+    id: "PAY_0000000000000000000001",
     orderId: "ORD_test",
     status: "succeeded",
     orderMerchantExternalId: "11111111-1111-4111-8111-111111111111",
@@ -39,26 +39,24 @@ function fakeClient(input: {
   refundTicket?: unknown;
   refunds?: unknown[];
   refundsCount?: number;
-  createRefundTicket?: ReturnType<typeof vi.fn>;
+  post?: ReturnType<typeof vi.fn>;
 }) {
-  const customerOptions: unknown[] = [];
-  const createRefundTicket = input.createRefundTicket ?? vi.fn(async () => ({
-    ticket: {
+  const post = input.post ?? vi.fn(async () => ({
+    status: 200,
+    data: { ticket: {
       id: "RT_test",
       status: "pending",
-      subjectId: "PAY_test",
+      subjectId: "PAY_0000000000000000000001",
       refundTicketMerchantExternalId: "22222222-2222-4222-8222-222222222222",
       metadata: JSON.stringify({ quickIChingRefundIntentId: "22222222-2222-4222-8222-222222222222" }),
-    },
+    } },
   }));
   const client = {
     auth: {
-      issueSessionToken: vi.fn(async () => ({ token: "customer-token" })),
+      issueSessionToken: vi.fn(),
     },
-    customer: vi.fn((_token: string, options: unknown) => {
-      customerOptions.push(options);
-      return { createRefundTicket };
-    }),
+    customer: vi.fn(),
+    http: { post },
     graphql: {
       query: vi.fn(async ({ query }: { query: string }) => {
         if (query.includes("refundTicket(id:")) {
@@ -92,14 +90,14 @@ function fakeClient(input: {
       }),
     },
   };
-  return { client, customerOptions, createRefundTicket };
+  return { client, post };
 }
 
 const refundRequest = {
   environment: "test" as const,
   storeId: "STO_test",
   buyerIdentity: "user-1",
-  providerPaymentId: "PAY_test",
+  providerPaymentId: "PAY_0000000000000000000001",
   expectedProviderOrderId: "ORD_test",
   merchantOrderReference: "11111111-1111-4111-8111-111111111111",
   expectedProviderProductId: "PROD_test_three",
@@ -129,7 +127,7 @@ describe("Waffo 0.19.1 authoritative one-time boundary", () => {
         model: "one_time",
         merchantOrderReference: "11111111-1111-4111-8111-111111111111",
         providerOrderId: "ORD_test",
-        providerPaymentId: "PAY_test",
+        providerPaymentId: "PAY_0000000000000000000001",
         providerProductId: "PROD_test_three",
         status: "succeeded",
         amountMinor: 699,
@@ -165,21 +163,22 @@ describe("Waffo 0.19.1 authoritative one-time boundary", () => {
     })).resolves.toEqual({ status: "ambiguous" });
   });
 
-  it("passes explicit customer environment and stable local refund correlation", async () => {
+  it("uses only the merchant transport and stable local refund correlation", async () => {
     const fake = fakeClient({});
     const authority = createWaffoAuthority(config, () => fake.client as never);
 
     await expect(authority.requestRefund(refundRequest))
       .resolves.toEqual({ providerTicketId: "RT_test", status: "pending" });
 
-    expect(fake.customerOptions).toEqual([{ environment: "test" }]);
-    expect(fake.createRefundTicket).toHaveBeenCalledWith({
-      paymentId: "PAY_test",
+    expect(fake.client.auth.issueSessionToken).not.toHaveBeenCalled();
+    expect(fake.client.customer).not.toHaveBeenCalled();
+    expect(fake.post).toHaveBeenCalledWith("/v1/actions/refund-ticket/create-ticket", {
+      paymentId: "PAY_0000000000000000000001",
       reason: "Customer request",
       requestedAmount: { amount: "6.99", currency: "USD" },
       refundTicketMerchantExternalId: refundRequest.refundIntentId,
       metadata: { quickIChingRefundIntentId: refundRequest.refundIntentId },
-    });
+    }, { noIdempotency: true });
   });
 
   it("fails the refund preflight before POST when the known provider order does not match", async () => {
@@ -188,7 +187,7 @@ describe("Waffo 0.19.1 authoritative one-time boundary", () => {
 
     await expect(authority.requestRefund({ ...refundRequest, expectedProviderOrderId: "ORD_wrong" }))
       .rejects.toBeInstanceOf(RefundWriteNotDispatchedError);
-    expect(fake.createRefundTicket).not.toHaveBeenCalled();
+    expect(fake.post).not.toHaveBeenCalled();
   });
 
   it("classifies authoritative preflight failure as definitely not dispatched", async () => {
@@ -197,26 +196,26 @@ describe("Waffo 0.19.1 authoritative one-time boundary", () => {
 
     await expect(authority.requestRefund(refundRequest))
       .rejects.toBeInstanceOf(RefundWriteNotDispatchedError);
-    expect(fake.createRefundTicket).not.toHaveBeenCalled();
+    expect(fake.post).not.toHaveBeenCalled();
   });
 
   it("classifies SDK validation before the refund request as definitely not dispatched", async () => {
-    const createRefundTicket = vi.fn(async () => {
+    const post = vi.fn(async () => {
       throw new WaffoPancakeError(400, [{ message: "Invalid paymentId", layer: "sdk" }]);
     });
-    const fake = fakeClient({ createRefundTicket });
+    const fake = fakeClient({ post });
     const authority = createWaffoAuthority(config, () => fake.client as never);
 
     await expect(authority.requestRefund(refundRequest))
       .rejects.toBeInstanceOf(RefundWriteNotDispatchedError);
-    expect(createRefundTicket).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it("classifies a structured non-retryable 4xx as definite provider rejection", async () => {
-    const createRefundTicket = vi.fn(async () => {
+    const post = vi.fn(async () => {
       throw new WaffoPancakeError(422, [{ message: "Refund request rejected", layer: "ticket" }]);
     });
-    const fake = fakeClient({ createRefundTicket });
+    const fake = fakeClient({ post });
     const authority = createWaffoAuthority(config, () => fake.client as never);
 
     const promise = authority.requestRefund(refundRequest);
@@ -232,7 +231,7 @@ describe("Waffo 0.19.1 authoritative one-time boundary", () => {
       }]),
       new WaffoPancakeError(409, [{ message: "Conflict", layer: "ticket" }]),
     ]) {
-      const fake = fakeClient({ createRefundTicket: vi.fn(async () => { throw error; }) });
+      const fake = fakeClient({ post: vi.fn(async () => { throw error; }) });
       const authority = createWaffoAuthority(config, () => fake.client as never);
 
       await expect(authority.requestRefund(refundRequest)).rejects.toBe(error);
@@ -244,13 +243,13 @@ describe("Waffo 0.19.1 authoritative one-time boundary", () => {
     const ticket = {
       id: "RT_test",
       status: "processing",
-      subjectId: "PAY_test",
+      subjectId: "PAY_0000000000000000000001",
       refundTicketMerchantExternalId: refundIntentId,
       metadata: JSON.stringify({ quickIChingRefundIntentId: refundIntentId }),
     };
     const refund = {
       id: "RF_test",
-      paymentId: "PAY_test",
+      paymentId: "PAY_0000000000000000000001",
       ticketId: "RT_test",
       status: "succeeded",
       testMode: true,
@@ -262,7 +261,7 @@ describe("Waffo 0.19.1 authoritative one-time boundary", () => {
     const authority = createWaffoAuthority(config, () => fake.client as never);
 
     await expect(authority.getRefundSettlement({
-      environment: "test", storeId: "STO_test", providerPaymentId: "PAY_test",
+      environment: "test", storeId: "STO_test", providerPaymentId: "PAY_0000000000000000000001",
       merchantOrderReference: "11111111-1111-4111-8111-111111111111",
       expectedProviderOrderId: "ORD_test", expectedProviderProductId: "PROD_test_three", paymentAmountMinor: 699,
       amountMinor: 699, currency: "USD", refundIntentId, providerTicketId: "RT_test",
@@ -276,7 +275,7 @@ describe("Waffo 0.19.1 authoritative one-time boundary", () => {
 
     const mismatched = fakeClient({ refundTicket: { ...ticket, refundTicketMerchantExternalId: "wrong" } });
     await expect(createWaffoAuthority(config, () => mismatched.client as never).getRefundSettlement({
-      environment: "test", storeId: "STO_test", providerPaymentId: "PAY_test",
+      environment: "test", storeId: "STO_test", providerPaymentId: "PAY_0000000000000000000001",
       merchantOrderReference: "11111111-1111-4111-8111-111111111111",
       expectedProviderOrderId: "ORD_test", expectedProviderProductId: "PROD_test_three", paymentAmountMinor: 699,
       amountMinor: 699, currency: "USD", refundIntentId, providerTicketId: "RT_test",
