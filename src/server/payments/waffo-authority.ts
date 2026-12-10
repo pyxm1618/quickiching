@@ -1,4 +1,4 @@
-import { WaffoPancake, WaffoPancakeError } from "@waffo/pancake-ts";
+import { WaffoPancake, WaffoPancakeError, type CreateRefundTicketParams, type PostResult } from "@waffo/pancake-ts";
 import {
   RefundWriteNotDispatchedError,
   RefundWriteRejectedError,
@@ -12,21 +12,16 @@ const PAYMENT_QUERY_LIMIT = 100;
 const REFUND_TICKET_QUERY_LIMIT = 20;
 const REFUND_QUERY_LIMIT = 2;
 const READ_TIMEOUT_MS = 5_000;
+const REFUND_CREATE_PATH = "/v1/actions/refund-ticket/create-ticket";
 
 class ProviderContractError extends Error {}
 
 type ClientLike = {
-  auth: {
-    issueSessionToken(input: { storeId: string; buyerIdentity: string }): Promise<{ token: string }>;
-  };
-  customer(token: string, options: { environment: "test" | "prod" }): {
-    createRefundTicket(input: {
-      paymentId: string;
-      reason: string;
-      requestedAmount: { amount: string; currency: "USD" };
-      refundTicketMerchantExternalId: string;
-      metadata: Record<string, string>;
-    }): Promise<{ ticket: unknown }>;
+  // SDK 0.19.1 has no merchant refund wrapper or public transport export.
+  // Its pinned client.http reuses the existing merchant key normalization,
+  // signing and same-byte HTTP transport; the real-SDK HTTP test locks this access.
+  http: {
+    post<T>(path: string, body: CreateRefundTicketParams, options: { noIdempotency: true }): Promise<PostResult<T>>;
   };
   graphql: {
     query<T>(input: { query: string; variables?: Record<string, unknown> }): Promise<{
@@ -293,7 +288,9 @@ export function createWaffoAuthority(
   async function requestRefund(
     input: Parameters<RefundProviderAuthority["requestRefund"]>[0],
   ): Promise<RefundWriteResult> {
-    let customer: ReturnType<ClientLike["customer"]>;
+    let client: ClientLike;
+    let body: CreateRefundTicketParams;
+    let refundFetchStarted = false;
     try {
       exactEnvironment(config, input);
       const authoritative = await getPayment({
@@ -309,25 +306,34 @@ export function createWaffoAuthority(
       if (authoritative.status !== "found" || authoritative.payment.status !== "succeeded") {
         throw new ProviderContractError("refund payment is not authoritative");
       }
-      const client = createClient();
-      const session = await client.auth.issueSessionToken({
-        storeId: input.storeId,
-        buyerIdentity: input.buyerIdentity,
+      client = createClient((request, init) => {
+        refundFetchStarted = true;
+        return baseFetch(request, init);
       });
-      customer = client.customer(session.token, { environment: input.environment });
+      body = {
+        paymentId: input.providerPaymentId,
+        reason: input.reason,
+        requestedAmount: { amount: displayAmount(input.amountMinor), currency: "USD" },
+        refundTicketMerchantExternalId: input.refundIntentId,
+        metadata: { quickIChingRefundIntentId: input.refundIntentId },
+      };
     } catch {
       throw new RefundWriteNotDispatchedError("REFUND_PROVIDER_PREFLIGHT_FAILED");
     }
 
     let result: { ticket: unknown };
     try {
-      result = await customer.createRefundTicket({
-        paymentId: input.providerPaymentId,
-        reason: input.reason,
-        requestedAmount: { amount: displayAmount(input.amountMinor), currency: "USD" },
-        refundTicketMerchantExternalId: input.refundIntentId,
-        metadata: { quickIChingRefundIntentId: input.refundIntentId },
-      });
+      // Retain the locked SDK action's local checks before using its transport.
+      if (!/^PAY_[0-9A-Za-z]{22}$/.test(input.providerPaymentId)
+        || !input.reason.trim() || input.refundIntentId.length > 128) {
+        throw new WaffoPancakeError(400, [{ message: "Invalid refund request", layer: "sdk" }]);
+      }
+      // The durable local fence remains the one-shot authority; do not introduce
+      // an undocumented gateway-idempotency assumption for this endpoint.
+      const response = await client.http.post<{ ticket: unknown }>(REFUND_CREATE_PATH, body, { noIdempotency: true });
+      if (response.errors?.length) throw new WaffoPancakeError(response.status, response.errors);
+      if (response.status !== 200 || !response.data) throw new ProviderContractError("invalid refund create response");
+      result = response.data;
     } catch (error) {
       console.error("[WAFFO_CREATE_REFUND_TICKET_ERROR]", {
         status: (error as any)?.status,
@@ -335,7 +341,7 @@ export function createWaffoAuthority(
         errors: (error as any)?.errors,
         raw: String(error),
       });
-      if (isLocalSdkValidation(error)) {
+      if (!refundFetchStarted && isLocalSdkValidation(error)) {
         throw new RefundWriteNotDispatchedError("REFUND_PROVIDER_LOCAL_VALIDATION_FAILED");
       }
       if (isDefiniteProviderRejection(error)) {
