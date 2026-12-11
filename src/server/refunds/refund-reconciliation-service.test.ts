@@ -60,8 +60,24 @@ describe("refund reconciliation service", () => {
       providerRefundId: "RF_1",
       status: "succeeded",
       source: "provider_read",
+      storeId: "STO_test",
       reconcileLeaseToken: "lease-1",
     }));
+    expect(repo.reschedule).not.toHaveBeenCalled();
+  });
+
+  it("reports a fail-closed settlement as manual review, not a successful settlement", async () => {
+    const repo = repository();
+    const provider = {
+      getRefundSettlement: vi.fn().mockResolvedValue({
+        status: "succeeded", providerTicketId: "RT_1", providerRefundId: "RF_1", amountMinor: 699, currency: "USD",
+      }),
+    };
+    const settle = vi.fn().mockResolvedValue({ outcome: "financial_review" });
+    const service = createRefundReconciliationService({ repository: repo, provider, settle, storeId: "STO_test" });
+
+    await expect(service.run()).resolves.toMatchObject({ claimed: 1, settled: 0, manualReview: 1 });
+    expect(provider.getRefundSettlement).toHaveBeenCalledTimes(1);
     expect(repo.reschedule).not.toHaveBeenCalled();
   });
 

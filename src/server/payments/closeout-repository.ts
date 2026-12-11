@@ -369,6 +369,13 @@ export class CloseoutPaymentRepository extends PostgresPaymentRepository {
     const rawCorrelation = event.refundTicketMerchantExternalId;
     const initialCorrelation = rawCorrelation && UUID_PATTERN.test(rawCorrelation) ? rawCorrelation : null;
 
+    if (rawCorrelation !== null && !initialCorrelation) {
+      return this.finalizeRefundWebhookReview({
+        inboxId, leaseToken, orderId: await linkedOrderIdFromSql(this.closeoutSql, event),
+        refundId: null, reason: "REFUND_CORRELATION_INVALID",
+      });
+    }
+
     const identity = await this.closeoutSql.begin(async (transaction) => {
       let refund: Row | null = null;
       let correlation: string | null = initialCorrelation;
@@ -381,6 +388,15 @@ export class CloseoutPaymentRepository extends PostgresPaymentRepository {
       }
 
       const resolvedOrderId = await linkedOrderIdFromSql(transaction, event);
+
+      // An explicit merchant reference is evidence, not a hint that may be
+      // replaced by the latest intent. Never settle or quarantine another order.
+      if (initialCorrelation && !refund) {
+        return { reason: "REFUND_CORRELATION_NOT_FOUND" as const, order: null, refund: null, correlation: null };
+      }
+      if (refund && resolvedOrderId && String(refund.order_id) !== resolvedOrderId) {
+        return { reason: "REFUND_ORDER_MISMATCH" as const, order: null, refund: null, correlation: null };
+      }
 
       if (!refund && resolvedOrderId) {
         const existingIntents = await transaction`

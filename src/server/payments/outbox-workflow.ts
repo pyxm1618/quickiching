@@ -1,7 +1,7 @@
 import { sleep } from "workflow";
 import { getCommercialDatabaseConnection } from "@/server/db/client";
 import { createOutboxDispatcher } from "./outbox-dispatcher";
-import { PostgresPaymentRepository } from "./postgres-repository";
+import { CloseoutPaymentRepository } from "./closeout-repository";
 
 export type PaymentOutboxWorkflowInput = { inboxId: string };
 
@@ -17,7 +17,7 @@ export async function dispatchPendingPaymentOutboxStep(inboxId: string): Promise
   const { client } = getCommercialDatabaseConnection(url);
   const dispatcher = createOutboxDispatcher({
     sql: client,
-    repository: new PostgresPaymentRepository(client),
+    repository: new CloseoutPaymentRepository(client),
   });
   await dispatcher.dispatchAllPending({ batchSize: 20, maxBatches: 5 });
   const rows = await client`
