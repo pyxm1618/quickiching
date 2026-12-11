@@ -123,6 +123,14 @@ Reconciliation attempts are capped. Exhaustion moves the order to financial revi
 
 Do not infer new refund-intent correlation from legacy external references. Do not manually bind an unproven provider ticket, fabricate a webhook, or mark success by hand. If authenticated provider reads cannot prove a unique correlation, leave the record fail-closed for manual financial review.
 
+### Already-applied signed refund convergence
+
+The durable outbox consumer uses `CloseoutPaymentRepository`, the same refund settlement authority as reconciliation. A legacy order that is already `refunded` is not, by itself, evidence that its refund intent succeeded.
+
+The existing leased, authenticated provider-READ reconciliation may converge an approved `processing` / `reconciliation_required` intent only when its original confirmed one-shot dispatch, provider ticket/refund, store/environment, payment/order/product, full amount/currency, immutable signed payment/refund inboxes, and exact source grant/revoke ledger all agree. The signed refund business `eventId` must be the proven provider refund ID and its merchant refund correlation must be the same intent UUID. Missing, ambiguous, conflicting, unrelated-review, or partially applied evidence stays fail-closed.
+
+This convergence does not insert or update grant/revoke ledger entries, change source quantities, rewrite the refunded order, reset dispatch/reconciliation attempts, replay callbacks, or call refund creation. It clears only the validated source batch's residual refund lock and appends `refund_terminal_recovered` with the existing ledger/inbox IDs, payload hashes, provider references, previous state/error, and zero new revocation. Existing audit and inbox/outbox evidence remains intact. Only an open review for that same order/refund inbox and `REFUND_ORDER_ALREADY_REFUNDED_WITHOUT_INTENT_SETTLEMENT` may become `resolved` with a resolution timestamp; unrelated reviews/conflicts block convergence. No review row is fabricated when none exists. Reconciliation reports a rejected settlement as manual review, not as successfully settled.
+
 ## Waffo Test guardrail
 
 For production-readiness validation, use at most one new clean Waffo Test payment/refund sample for the real refund E2E. If the first approved Test refund dispatch produces an ambiguous outcome and authenticated provider reads show zero refund tickets/refunds, stop. Keep the local intent `reconciliation_required`, verify that only one refund POST occurred, and do not create additional payments/refund samples to work around the provider Test behavior.

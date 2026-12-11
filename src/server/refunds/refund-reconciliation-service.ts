@@ -46,6 +46,7 @@ type SettlementInput = {
   providerRefundId: string | null;
   status: "succeeded" | "failed";
   source: "provider_read";
+  storeId: string;
   webhookInboxId: null;
   reconcileLeaseToken: string;
   now: Date;
@@ -103,7 +104,7 @@ export function createRefundReconciliationService(dependencies: {
 
         if (lookup.status === "succeeded" || lookup.status === "failed") {
           try {
-            await dependencies.settle({
+            const result = await dependencies.settle({
               refundId: candidate.refundId,
               orderId: candidate.orderId,
               environment: candidate.environment,
@@ -115,11 +116,13 @@ export function createRefundReconciliationService(dependencies: {
               providerRefundId: lookup.providerRefundId,
               status: lookup.status,
               source: "provider_read",
+              storeId: dependencies.storeId,
               webhookInboxId: null,
               reconcileLeaseToken: candidate.leaseToken,
               now: now(),
             });
-            settled++;
+            if (result.outcome === "financial_review") manualReview++;
+            else settled++;
           } catch (error) {
             if (error instanceof Error && error.message === "REFUND_RECONCILE_LEASE_LOST") {
               // A webhook or another legitimate settlement path won while the
