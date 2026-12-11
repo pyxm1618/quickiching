@@ -104,12 +104,12 @@ Casting-algorithm and content provenance are documented in:
 ## Stack
 
 - Bun 1.3.14
-- Next.js 15.5.25 App Router
+- Next.js 15.5.29 App Router
 - React 19.0.8
 - TypeScript
 - Tailwind CSS v4
 - Vitest
-- Better Auth 1.7.1
+- Better Auth 1.7.25
 - Drizzle ORM 0.45.x + PostgreSQL
 - AI SDK
 - Waffo Pancake TS 0.19.1
