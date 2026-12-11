@@ -119,7 +119,9 @@ Casting-algorithm and content provenance are documented in:
 
 Vercel is the production deployment target.
 
-`vercel.json` enables Git deployments for `main` and `staging`, installs with Bun 1.3.14 using the frozen lockfile, builds with `bun run build`, and schedules `/api/internal/reconcile` daily.
+`vercel.json` enables automatic Git deployments for `main` only; `staging` and all other branches are disabled. It installs with Bun 1.3.14 using the frozen lockfile, builds with `bun run build`, and schedules `/api/internal/reconcile` daily.
+
+Staging uses the existing controlled release mechanisms: `CI / Staging deploy` in `.github/workflows/ci.yml` runs only after `CI / Required` succeeds on a push to `staging` and deploys that exact SHA; `.github/workflows/staging-manual-deploy.yml` accepts an explicitly selected full 40-character commit SHA. Both target the separate `quickiching-staging` project and `https://staging.quickiching.com`. Their Vercel Production deployment target belongs to that Staging project, not the live Production project. Production remains on the `quickiching` project at `https://www.quickiching.com`; these documents do not change either environment or authorize a deployment.
 
 Commercial production behavior is controlled by the server-side capability system in `src/server/capabilities.ts`.
 
