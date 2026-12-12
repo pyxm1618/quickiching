@@ -16,6 +16,28 @@ import { encryptJsonWithKeyMaterial } from "@/lib/crypto";
 import { buildDeepReadingKnowledgeBundle } from "./deep-reading-knowledge";
 import { normalizeDeepReadingViewModel } from "@/domain/generation/deep-reading-view-model";
 import type { StoredDeepReadingContextSnapshot } from "@/domain/generation/deep-reading-history";
+import { deepReadingWorkflow, type DeepReadingWorkflowInput } from "@/server/workflows/deep-reading-workflow";
+import type { DeepReadingProvider, OutputReviewer } from "./types";
+
+const workflowProviderStub = vi.hoisted(() => ({
+  provider: null as DeepReadingProvider | null,
+  reviewer: null as OutputReviewer | null,
+}));
+
+vi.mock("@/server/generation/ai-sdk-provider", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/generation/ai-sdk-provider")>();
+  return {
+    ...actual,
+    createAiSdkDeepReadingProvider: vi.fn(async (...args: Parameters<typeof actual.createAiSdkDeepReadingProvider>) => {
+      if (workflowProviderStub.provider) return workflowProviderStub.provider;
+      return actual.createAiSdkDeepReadingProvider(...args);
+    }),
+    createAiSdkOutputReviewer: vi.fn(async (...args: Parameters<typeof actual.createAiSdkOutputReviewer>) => {
+      if (workflowProviderStub.reviewer) return workflowProviderStub.reviewer;
+      return actual.createAiSdkOutputReviewer(...args);
+    }),
+  };
+});
 
 const databaseURL = process.env.TEST_DATABASE_URL;
 if (!databaseURL) throw new Error("TEST_DATABASE_URL is required for PostgreSQL integration tests");
@@ -1052,5 +1074,218 @@ describe("CP5C Paid Deep Reading Service & Entitlement Flow (PostgreSQL)", () =>
     await expect(
       sql`update deep_reading_context_snapshots set snapshot_hash = 'tampered' where casting_id = ${castingId}`,
     ).rejects.toThrow("DEEP_READING_CONTEXT_SNAPSHOT_IMMUTABLE");
+  });
+
+  it("executes actual deepReadingWorkflow across EN failure -> credit release -> ZH retry -> real workflow finalization -> EN re-request idempotency in real PostgreSQL (G-03)", async () => {
+    const workflowUserId = `cp5c-full-wf-retry-${randomUUID()}`;
+    const orderId = randomUUID();
+    const batchId = randomUUID();
+    const castingId = randomUUID();
+    const now = new Date().toISOString();
+    const lockedQuestion = "我该换工作吗？";
+
+    await sql`
+      insert into users (id, name, email, email_verified, created_at, updated_at)
+      values (${workflowUserId}, 'Workflow Retry User', ${`${workflowUserId}@example.com`}, true, ${now}, ${now})
+    `;
+    await sql`
+      insert into payment_orders (
+        id, user_id, product_key, quantity, amount_minor, currency, request_id,
+        provider, provider_environment, provider_product_id, provider_order_id, provider_payment_id,
+        status, paid_at, created_at, updated_at
+      ) values (${orderId}, ${workflowUserId}, 'one', 1, 299, 'USD', ${`req-${orderId}`}, 'waffo', 'test', 'prod-1', ${`ord-${orderId}`}, ${`pay-${orderId}`}, 'paid', ${now}, ${now}, ${now})
+    `;
+    await sql`
+      insert into entitlement_batches (
+        id, user_id, order_id, quantity_total, quantity_available, quantity_reserved, quantity_consumed, quantity_revoked, expires_at, created_at, updated_at
+      ) values (${batchId}, ${workflowUserId}, ${orderId}, 1, 1, 0, 0, 0, now() + interval '12 months', ${now}, ${now})
+    `;
+    await sql`
+      insert into casting_sessions (id, user_id, method, lifecycle, risk_status, scene, interpretation_goal, created_at, updated_at)
+      values (${castingId}, ${workflowUserId}, 'three_coin', 'revealed', 'allowed', 'career', 'guidance', ${now}, ${now})
+    `;
+    await seedCastFacts(castingId, now);
+    await seedQuestionVersion(castingId, lockedQuestion, now);
+
+    const startedInputs: DeepReadingWorkflowInput[] = [];
+    const localService = createDeepReadingService({
+      sql,
+      env: integrationEnv,
+      workflowStarter: {
+        async startDeepReadingWorkflow(input) {
+          startedInputs.push(input);
+          return { runId: `wf-run-${startedInputs.length}`, started: true };
+        },
+      },
+    });
+
+    const deliveredZhReport = {
+      schemaVersion: "deep-reading-v3" as const,
+      readingVariant: "still_hexagram" as const,
+      directAnswer: "当前阶段更适合先稳住现有工作节奏，并在核实外部岗位条件与书面承诺后再决定是否换工作，不宜仓促做出不可逆变动。",
+      whyThisReading: "本卦泰卦无动爻，说明当前处境整体通顺平稳，重点在于保持既有渠道与节奏畅通，待外部机会具体落地后再顺势推进。",
+      whatMattersMost: [
+        "先确认新机会的岗位职责、汇报关系与书面薪酬条件是否明确可核实。",
+        "保持当前工作节奏与现金流稳定，不因短期情绪急于辞职。",
+      ],
+      whatToDoNext: [
+        "先列出你对新工作的两项硬性底线，再与目标方进行一次低风险信息核实。",
+      ],
+      uncertaintyAndBoundaries: "卦象仅反映当下节奏与张力，不能替代你对实际录用条款、团队现状及个人财务储备的客观核查。",
+      interpretiveBasisReferences: [{ evidenceId: "primary.judgment" }, { evidenceId: "primary.image" }],
+      disclaimer: "本解读仅用于结合卦象的个人反思与参考，不构成确定性预测。",
+    };
+
+    const observedProviderCalls: Array<{ locale: string; question: string }> = [];
+    workflowProviderStub.provider = {
+      provider: "vercel-ai-gateway",
+      model: "deepseek-chat",
+      async generateReading(input) {
+        observedProviderCalls.push({ locale: input.locale ?? "en", question: input.question });
+        if (observedProviderCalls.length === 1) {
+          throw new Error("AI_GATEWAY_UPSTREAM_502");
+        }
+        return {
+          output: deliveredZhReport,
+          deterministicFacts: input.facts,
+          model: "deepseek-chat",
+          requestId: "req-zh-retry-1",
+          tokenUsage: { input: 600, output: 320, total: 920 },
+        };
+      },
+    };
+    workflowProviderStub.reviewer = {
+      reviewerModel: "reviewer-v3",
+      async review() {
+        return {
+          status: "pass",
+          reasonCodes: [],
+          schemaValid: true,
+          safetyPass: true,
+          factConsistencyPass: true,
+          questionRelevancePass: true,
+          noInventedUserFacts: true,
+          evidenceGroundingPass: true,
+          interpretiveCoherencePass: true,
+          actionabilityPass: true,
+          uncertaintyPass: true,
+          languageConsistencyPass: true,
+        };
+      },
+    };
+
+    vi.stubEnv("DATABASE_ADAPTER_MODE", "postgres");
+    vi.stubEnv("DATABASE_URL", databaseURL);
+    vi.stubEnv("QUESTION_ENCRYPTION_KEYS", integrationEnv.QUESTION_ENCRYPTION_KEYS);
+    vi.stubEnv("RESULT_INTEGRITY_KEYS", integrationEnv.RESULT_INTEGRITY_KEYS);
+    try {
+      // Step 1: Request in English and run actual deepReadingWorkflow — fails in provider and releases credit via handleWorkflowFailureStep
+      const firstRequest = await localService.requestDeepReading({
+        userId: workflowUserId,
+        castingId,
+        locale: "en",
+      });
+      expect(firstRequest.status).toBe("queued");
+      expect(startedInputs).toHaveLength(1);
+
+      const [firstJobBefore] = await sql<Array<{ input_snapshot_hash: string }>>`
+        select input_snapshot_hash from generation_jobs where id = ${firstRequest.jobId}
+      `;
+      const enSnapshotHash = firstJobBefore!.input_snapshot_hash;
+
+      await expect(deepReadingWorkflow(startedInputs[0]!)).rejects.toThrow("AI_GATEWAY_UPSTREAM_502");
+
+      const [firstJobAfter] = await sql<Array<{ status: string; structured_error_code: string | null; input_snapshot_hash: string }>>`
+        select status, structured_error_code, input_snapshot_hash from generation_jobs where id = ${firstRequest.jobId}
+      `;
+      const [firstResAfter] = await sql<Array<{ status: string }>>`
+        select status from entitlement_reservations where id = ${firstRequest.reservationId}
+      `;
+      const [batchAfterFail] = await sql<Array<{ quantity_available: number; quantity_reserved: number; quantity_consumed: number }>>`
+        select quantity_available::int, quantity_reserved::int, quantity_consumed::int from entitlement_batches where id = ${batchId}
+      `;
+      expect(firstJobAfter).toEqual({
+        status: "failed",
+        structured_error_code: "AI_GATEWAY_UPSTREAM_502",
+        input_snapshot_hash: enSnapshotHash,
+      });
+      expect(firstResAfter?.status).toBe("released");
+      expect(batchAfterFail).toEqual({ quantity_available: 1, quantity_reserved: 0, quantity_consumed: 0 });
+
+      // Step 2: Retry in Simplified Chinese and execute actual deepReadingWorkflow end-to-end through real finalization
+      const secondRequest = await localService.requestDeepReading({
+        userId: workflowUserId,
+        castingId,
+        locale: "zh-Hans",
+      });
+      expect(secondRequest.status).toBe("queued");
+      expect(startedInputs).toHaveLength(2);
+
+      const wfOutcome = await deepReadingWorkflow(startedInputs[1]!);
+      expect(wfOutcome).toEqual({ status: "completed" });
+      expect(observedProviderCalls).toEqual([
+        { locale: "en", question: lockedQuestion },
+        { locale: "zh-Hans", question: lockedQuestion },
+      ]);
+
+      const [secondJobAfter] = await sql<Array<{ status: string; input_snapshot_hash: string; model_identifier: string | null }>>`
+        select status, input_snapshot_hash, model_identifier from generation_jobs where id = ${secondRequest.jobId}
+      `;
+      const zhSnapshotHash = secondJobAfter!.input_snapshot_hash;
+      expect(zhSnapshotHash).not.toBe(enSnapshotHash);
+      expect(secondJobAfter?.status).toBe("completed");
+      expect(secondJobAfter?.model_identifier).toBe("deepseek-chat");
+
+      // Step 3: Re-requesting in English MUST return the already-delivered Chinese report with zero extra jobs/consumption
+      const thirdRequest = await localService.requestDeepReading({
+        userId: workflowUserId,
+        castingId,
+        locale: "en",
+      });
+      expect(thirdRequest.status).toBe("completed");
+      expect(thirdRequest.output).toEqual(deliveredZhReport);
+      expect(thirdRequest.snapshot?.schemaVersion).toBe("deep-reading-context-v2");
+      if (thirdRequest.snapshot?.schemaVersion === "deep-reading-context-v2") {
+        expect(thirdRequest.snapshot.locale).toBe("zh-Hans");
+      }
+      expect(thirdRequest.snapshot?.coreQuestionAtCast).toBe(lockedQuestion);
+      expect(startedInputs).toHaveLength(2);
+
+      // Verify durable accounting: prior job hash intact, audit lineage recorded, exact single release + single consume, 0 available.
+      const [priorJobFinal] = await sql<Array<{ input_snapshot_hash: string; status: string }>>`
+        select input_snapshot_hash, status from generation_jobs where id = ${firstRequest.jobId}
+      `;
+      expect(priorJobFinal).toEqual({ input_snapshot_hash: enSnapshotHash, status: "failed" });
+
+      const auditRows = await sql<Array<{ payload: Record<string, unknown> }>>`
+        select payload from audit_events
+        where entity_id = ${castingId} and action = 'deep_reading_snapshot_locale_replaced'
+      `;
+      expect(auditRows).toHaveLength(1);
+      expect(auditRows[0]?.payload).toMatchObject({
+        previousLocale: "en",
+        nextLocale: "zh-Hans",
+        previousSnapshotHash: enSnapshotHash,
+        nextSnapshotHash: zhSnapshotHash,
+        newJobId: secondRequest.jobId,
+      });
+
+      const [batchFinal] = await sql<Array<{ quantity_available: number; quantity_reserved: number; quantity_consumed: number }>>`
+        select quantity_available::int, quantity_reserved::int, quantity_consumed::int from entitlement_batches where id = ${batchId}
+      `;
+      expect(batchFinal).toEqual({ quantity_available: 0, quantity_reserved: 0, quantity_consumed: 1 });
+
+      const ledgerRows = await sql<Array<{ action: string; count: number }>>`
+        select action, count(*)::int as count from entitlement_ledger where batch_id = ${batchId} group by action
+      `;
+      const ledger = new Map(ledgerRows.map((row) => [row.action, row.count]));
+      expect(ledger.get("release")).toBe(1);
+      expect(ledger.get("consume")).toBe(1);
+    } finally {
+      workflowProviderStub.provider = null;
+      workflowProviderStub.reviewer = null;
+      vi.unstubAllEnvs();
+      await closeCommercialDatabaseConnection();
+    }
   });
 });

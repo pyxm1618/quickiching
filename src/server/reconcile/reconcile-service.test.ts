@@ -49,13 +49,16 @@ describe("ReconcileService deadline propagation", () => {
 
     const paymentRecovery = {
       run: vi.fn().mockImplementation(async () => {
-        // Consume the entire 8s remote slice (1_000 -> 9_000), leaving 2s for steps 4-7.
-        nowMs = 9_000;
+        // Consume the entire 4s payment slice (1_000 -> 5_000), leaving 4s for refund reconciliation and 2s for local cleanup.
+        nowMs = 5_000;
         return { settled: 1 };
       }),
     };
     const refundReconciliation = {
-      run: vi.fn().mockResolvedValue({ claimed: 1 }),
+      run: vi.fn().mockImplementation(async () => {
+        nowMs = 9_000;
+        return { claimed: 1 };
+      }),
     };
 
     const service = createReconcileService({
@@ -67,9 +70,10 @@ describe("ReconcileService deadline propagation", () => {
 
     const metrics = await service.runReconcile({ budgetMs: 10_000 });
 
-    expect(paymentRecovery.run).toHaveBeenCalledWith({ limit: 5, deadlineAt: 9_000 });
-    expect(refundReconciliation.run).not.toHaveBeenCalled();
+    expect(paymentRecovery.run).toHaveBeenCalledWith({ limit: 5, deadlineAt: 5_000 });
+    expect(refundReconciliation.run).toHaveBeenCalledWith({ limit: 5, deadlineAt: 9_000 });
     expect(metrics.paymentsRecovered).toBe(1);
+    expect(metrics.refundsReconciled).toBe(1);
     expect(queries.some((q) => q.includes("update payment_orders"))).toBe(true);
     expect(queries.some((q) => q.includes("update generation_jobs"))).toBe(true);
     expect(queries.some((q) => q.includes("from entitlement_reservations"))).toBe(true);
@@ -104,7 +108,7 @@ describe("ReconcileService deadline propagation", () => {
     });
 
     const metrics = await service.runReconcile({ budgetMs: 10_000 });
-    expect(paymentRecovery.run).toHaveBeenCalledWith({ limit: 5, deadlineAt: 9_000 });
+    expect(paymentRecovery.run).toHaveBeenCalledWith({ limit: 5, deadlineAt: 5_000 });
     expect(refundReconciliation.run).toHaveBeenCalledWith({ limit: 5, deadlineAt: 9_000 });
     expect(metrics.refundsReconciled).toBe(2);
   });

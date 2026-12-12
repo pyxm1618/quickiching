@@ -41,7 +41,13 @@ export function createReconcileService(dependencies: {
       // Reserve a slice of budget for fast local DB cleanup (steps 4–7) so serial
       // external Waffo provider queries (steps 2–3) cannot starve local recovery.
       const localReserveMs = Math.min(2_000, Math.floor(budgetMs * 0.2));
-      const remoteDeadlineAt = startTime + Math.max(0, budgetMs - localReserveMs);
+      const remoteBudgetMs = Math.max(0, budgetMs - localReserveMs);
+      const remoteDeadlineAt = startTime + remoteBudgetMs;
+      // When both payment recovery and refund reconciliation are active, reserve half
+      // of the remote slice so slow/timed-out payment lookups cannot starve refunds.
+      const paymentDeadlineAt = paymentRecovery && refundReconciliation
+        ? startTime + Math.floor(remoteBudgetMs * 0.5)
+        : remoteDeadlineAt;
 
       let outboxProcessed = 0;
       let paymentsRecovered = 0;
@@ -67,8 +73,8 @@ export function createReconcileService(dependencies: {
       // 2. Recover a missed one-time payment webhook by authenticated provider READ.
       // This must run before expired checkout cleanup so a real succeeded payment
       // can become paid/granted instead of being prematurely frozen for review.
-      if (!isRemoteBudgetExhausted() && paymentRecovery) {
-        const paymentSummary = await paymentRecovery.run({ limit: 5, deadlineAt: remoteDeadlineAt });
+      if (Date.now() < paymentDeadlineAt && paymentRecovery) {
+        const paymentSummary = await paymentRecovery.run({ limit: 5, deadlineAt: paymentDeadlineAt });
         paymentsRecovered = paymentSummary.settled;
       }
 
@@ -81,6 +87,8 @@ export function createReconcileService(dependencies: {
       }
 
       // 4. Reconcile expired checkout initializations & expired checkout URLs.
+      // Preserve existing updated_at so candidates deferred in step 2 stay rotated
+      // behind older uninspected orders on the next recovery sweep.
       if (!isBudgetExhausted()) {
         checkoutCleaned = await sql.begin(async (transaction) => {
           const expiredInitializing = await transaction`
@@ -91,8 +99,7 @@ export function createReconcileService(dependencies: {
                 checkout_error_code = 'CHECKOUT_PROVIDER_OUTCOME_UNCERTAIN',
                 provider_checkout_session_id = null,
                 provider_checkout_url = null,
-                checkout_expires_at = null,
-                updated_at = clock_timestamp()
+                checkout_expires_at = null
             where status = 'checkout_initializing'
               and checkout_claim_expires_at <= clock_timestamp()
             returning id
@@ -106,8 +113,7 @@ export function createReconcileService(dependencies: {
                 provider_checkout_session_id = null,
                 provider_checkout_url = null,
                 checkout_expires_at = null,
-                checkout_error_code = 'CHECKOUT_EXPIRED',
-                updated_at = clock_timestamp()
+                checkout_error_code = 'CHECKOUT_EXPIRED'
             where status = 'checkout_created'
               and checkout_expires_at <= clock_timestamp()
             returning id

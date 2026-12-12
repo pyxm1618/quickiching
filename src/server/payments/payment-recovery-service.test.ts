@@ -97,71 +97,37 @@ describe("one-time missed payment webhook recovery", () => {
     expect(repo.deferCandidate).toHaveBeenCalledWith(expect.objectContaining({ orderId: candidate.orderId }));
   });
 
-  it("defers fresh not_found candidates to prevent missed delayed settlements, and only closes after the 24h grace window", async () => {
+  it("rotates not_found candidates via deferCandidate without permanently closing them, and only closes authoritative failed/canceled payments", async () => {
     const nowMs = Date.UTC(2026, 11, 12, 12, 0, 0);
-    const freshCandidate = {
-      ...candidate,
-      status: "checkout_created",
-      checkoutErrorCode: null,
-      createdAt: new Date(nowMs - 45 * 60 * 1000),
-      checkoutExpiresAt: new Date(nowMs - 15 * 60 * 1000),
-    };
-    const repoFresh = repository();
-    repoFresh.listCandidates.mockResolvedValue([freshCandidate]);
-    const serviceFresh = createPaymentRecoveryService({
-      repository: repoFresh,
-      provider: { getPayment: vi.fn().mockResolvedValue({ status: "not_found" }) },
-      settle: vi.fn(),
-      storeId: "STO_test",
-      now: () => new Date(nowMs),
-    });
-    await expect(serviceFresh.run()).resolves.toMatchObject({ checked: 1, settled: 0, closed: 0, deferred: 1 });
-    expect(repoFresh.markUnpaidTerminal).not.toHaveBeenCalled();
-    expect(repoFresh.deferCandidate).toHaveBeenCalledWith(expect.objectContaining({ orderId: candidate.orderId }));
-
-    // Even in financial_review, within 24h grace window it is deferred (rotated), not permanently closed.
-    const withinGraceCandidate = {
-      ...candidate,
-      status: "financial_review",
-      checkoutErrorCode: "CHECKOUT_EXPIRED",
-      createdAt: new Date(nowMs - 12 * 60 * 60 * 1000),
-      checkoutExpiresAt: null,
-    };
-    const repoGrace = repository();
-    repoGrace.listCandidates.mockResolvedValue([withinGraceCandidate]);
-    const serviceGrace = createPaymentRecoveryService({
-      repository: repoGrace,
-      provider: { getPayment: vi.fn().mockResolvedValue({ status: "not_found" }) },
-      settle: vi.fn(),
-      storeId: "STO_test",
-      now: () => new Date(nowMs),
-    });
-    await expect(serviceGrace.run()).resolves.toMatchObject({ checked: 1, settled: 0, closed: 0, deferred: 1 });
-    expect(repoGrace.markUnpaidTerminal).not.toHaveBeenCalled();
-    expect(repoGrace.deferCandidate).toHaveBeenCalledTimes(1);
-
-    // Past 24h grace window in financial_review: permanently closes to prevent indefinite queue churn.
-    const staleAbandonedCandidate = {
-      ...candidate,
-      status: "financial_review",
-      checkoutErrorCode: "CHECKOUT_EXPIRED",
-      createdAt: new Date(nowMs - 30 * 60 * 60 * 1000),
-      checkoutExpiresAt: null,
-    };
-    const repoStale = repository();
-    repoStale.listCandidates.mockResolvedValue([staleAbandonedCandidate]);
-    const serviceStale = createPaymentRecoveryService({
-      repository: repoStale,
-      provider: { getPayment: vi.fn().mockResolvedValue({ status: "not_found" }) },
-      settle: vi.fn(),
-      storeId: "STO_test",
-      now: () => new Date(nowMs),
-    });
-    await expect(serviceStale.run()).resolves.toMatchObject({ checked: 1, settled: 0, closed: 1, deferred: 0 });
-    expect(repoStale.markUnpaidTerminal).toHaveBeenCalledWith(expect.objectContaining({
-      orderId: candidate.orderId,
-      errorCode: "CHECKOUT_EXPIRED_CONFIRMED",
-    }));
+    for (const staleCandidate of [
+      {
+        ...candidate,
+        status: "checkout_created",
+        checkoutErrorCode: null,
+        createdAt: new Date(nowMs - 45 * 60 * 1000),
+        checkoutExpiresAt: new Date(nowMs - 15 * 60 * 1000),
+      },
+      {
+        ...candidate,
+        status: "financial_review",
+        checkoutErrorCode: "CHECKOUT_EXPIRED",
+        createdAt: new Date(nowMs - 30 * 60 * 60 * 1000),
+        checkoutExpiresAt: null,
+      },
+    ]) {
+      const repoNotFound = repository();
+      repoNotFound.listCandidates.mockResolvedValue([staleCandidate]);
+      const serviceNotFound = createPaymentRecoveryService({
+        repository: repoNotFound,
+        provider: { getPayment: vi.fn().mockResolvedValue({ status: "not_found" }) },
+        settle: vi.fn(),
+        storeId: "STO_test",
+        now: () => new Date(nowMs),
+      });
+      await expect(serviceNotFound.run()).resolves.toMatchObject({ checked: 1, settled: 0, closed: 0, deferred: 1 });
+      expect(repoNotFound.markUnpaidTerminal).not.toHaveBeenCalled();
+      expect(repoNotFound.deferCandidate).toHaveBeenCalledWith(expect.objectContaining({ orderId: candidate.orderId }));
+    }
 
     for (const status of ["failed", "canceled"] as const) {
       const repoTerminal = repository();
@@ -187,6 +153,40 @@ describe("one-time missed payment webhook recovery", () => {
         errorCode: "PAYMENT_PROVIDER_CONFIRMED_UNPAID",
       }));
     }
+  });
+
+  it("rotates a candidate that throws on deadline exhaustion instead of leaving it pinned at queue head (P1-A2-01)", async () => {
+    const secondCandidate = { ...candidate, orderId: "22222222-2222-4222-8222-222222222222" };
+    const repo = repository();
+    repo.listCandidates.mockResolvedValue([candidate, secondCandidate]);
+    let currentTime = 1_000;
+    const provider = {
+      getPayment: vi.fn().mockImplementation(async () => {
+        currentTime = 5_000;
+        throw new Error("AbortError: signal timed out");
+      }),
+    };
+    const service = createPaymentRecoveryService({
+      repository: repo,
+      provider,
+      settle: vi.fn(),
+      storeId: "STO_test",
+      now: () => new Date(currentTime),
+    });
+
+    await expect(service.run({ limit: 5, deadlineAt: 4_000 })).resolves.toMatchObject({
+      checked: 1,
+      settled: 0,
+      closed: 0,
+      reviewed: 0,
+      deferred: 1,
+    });
+    expect(provider.getPayment).toHaveBeenCalledTimes(1);
+    expect(repo.deferCandidate).toHaveBeenCalledWith({
+      orderId: candidate.orderId,
+      now: new Date(5_000),
+    });
+    expect(repo.markUnpaidTerminal).not.toHaveBeenCalled();
   });
 
   it("stops issuing new provider queries once deadlineAt is reached", async () => {
