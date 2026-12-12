@@ -44,8 +44,12 @@ const copy = {
     whySub: "Why this reading points in this direction.",
     change: "What This Change Can Bring",
     changeSub: "The likely impact of the pattern now unfolding.",
+    changeV3: "What Matters Most",
+    changeV3Sub: "The key priorities grounded in this cast.",
     timing: "When It’s Worth Taking Action",
     timingSub: "The key signals and conditions to look for.",
+    timingV3: "Boundaries & What Remains Uncertain",
+    timingV3Sub: "What this cast can frame and what still depends on real-world verification.",
     actionSignals: "Signals that it’s worth taking action:",
     observeSignals: "More suitable to keep observing if:",
     next: "What You Should Do Now",
@@ -67,8 +71,12 @@ const copy = {
     whySub: "为什么这次解读会指向这个方向。",
     change: "这件事可能带来什么变化",
     changeSub: "当前变化继续发展时，最值得关注的影响。",
+    changeV3: "最值得关注的要点",
+    changeV3Sub: "基于本次卦象整理的核心关注点。",
     timing: "什么情况下值得行动",
     timingSub: "需要观察的关键信号与条件。",
+    timingV3: "解读边界与待观察条件",
+    timingV3Sub: "卦象所能提示的范围，以及仍需现实核实的未知因素。",
     actionSignals: "值得行动的信号：",
     observeSignals: "更适合继续观察的信号：",
     next: "你现在应该做什么",
@@ -185,6 +193,9 @@ export function AiDeepReadingResult({
   freeHref: string;
 }) {
   const t = copy[locale];
+  const isV3Presentation = model.sourceSchemaVersion === "deep-reading-v3"
+    || (model.sourceSchemaVersion === undefined && model.actionSignals.length === 0);
+  const isV3BoundariesOnly = isV3Presentation && model.actionSignals.length === 0;
   const evidenceItems = model.evidenceReferences && model.evidenceReferences.length > 0
     ? model.evidenceReferences
     : model.evidenceIds && model.evidenceIds.length > 0
@@ -216,8 +227,8 @@ export function AiDeepReadingResult({
           <SectionCard
             art="/ai-deep-reading/runtime/change-river-landscape.webp"
             icon={<BarChart3 aria-hidden="true" />}
-            title={t.change}
-            subtitle={t.changeSub}
+            title={isV3Presentation ? t.changeV3 : t.change}
+            subtitle={isV3Presentation ? t.changeV3Sub : t.changeSub}
             section="change"
           >
             <BulletList items={model.changeItems} />
@@ -226,30 +237,36 @@ export function AiDeepReadingResult({
           <SectionCard
             art="/ai-deep-reading/runtime/timing-plum-landscape.webp"
             icon={<CalendarDays aria-hidden="true" />}
-            title={t.timing}
-            subtitle={t.timingSub}
+            title={isV3BoundariesOnly ? t.timingV3 : t.timing}
+            subtitle={isV3BoundariesOnly ? t.timingV3Sub : t.timingSub}
             section="timing"
           >
-            {model.actionSignals.length > 0 ? (
-              <div className={styles.signalBlock}>
-                <h3 className={styles.signalHeadingGood}>
-                  <Check aria-hidden="true" /> {t.actionSignals}
-                </h3>
-                <ul className={styles.signalListGood}>
-                  {model.actionSignals.map((item, index) => (
-                    <li key={index}><Check aria-hidden="true" /><span>{item}</span></li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-            {model.observeSignals.length > 0 ? (
-              <div className={styles.signalBlock}>
-                <h3 className={styles.signalHeadingObserve}>
-                  <Hourglass aria-hidden="true" /> {t.observeSignals}
-                </h3>
-                <BulletList items={model.observeSignals} />
-              </div>
-            ) : null}
+            {isV3BoundariesOnly ? (
+              model.observeSignals.length > 0 ? <BulletList items={model.observeSignals} /> : null
+            ) : (
+              <>
+                {model.actionSignals.length > 0 ? (
+                  <div className={styles.signalBlock}>
+                    <h3 className={styles.signalHeadingGood}>
+                      <Check aria-hidden="true" /> {t.actionSignals}
+                    </h3>
+                    <ul className={styles.signalListGood}>
+                      {model.actionSignals.map((item, index) => (
+                        <li key={index}><Check aria-hidden="true" /><span>{item}</span></li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {model.observeSignals.length > 0 ? (
+                  <div className={styles.signalBlock}>
+                    <h3 className={styles.signalHeadingObserve}>
+                      <Hourglass aria-hidden="true" /> {t.observeSignals}
+                    </h3>
+                    <BulletList items={model.observeSignals} />
+                  </div>
+                ) : null}
+              </>
+            )}
           </SectionCard>
 
           <SectionCard

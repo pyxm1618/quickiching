@@ -145,6 +145,10 @@ export const deepReadingContextSnapshotSchema = activeDeepReadingContextSnapshot
 export type ActiveDeepReadingContextSnapshot = z.infer<typeof activeDeepReadingContextSnapshotSchema>;
 
 const CJK_REPORT_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u;
+const HAN_CHAR_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/gu;
+const LATIN_WORD_RE = /[A-Za-z]+(?:['’-][A-Za-z]+)*/gu;
+const ENGLISH_PROSE_RUN_RE = /(?:[A-Za-z]+(?:['’-][A-Za-z]+)*[\s,;:()/"'—–-]+){5,}[A-Za-z]+(?:['’-][A-Za-z]+)*/u;
+const CJK_SENTENCE_PUNCT_RE = /[。！？]/u;
 
 function createReadingReportSchema(limits: { proseMin: number; itemMin: number; disclaimerMin: number }) {
   return z.object({
@@ -160,8 +164,86 @@ function createReadingReportSchema(limits: { proseMin: number; itemMin: number; 
   }).strict();
 }
 
-export const enReadingReportSchema = createReadingReportSchema({ proseMin: 80, itemMin: 20, disclaimerMin: 20 });
-export const zhReadingReportSchema = createReadingReportSchema({ proseMin: 40, itemMin: 10, disclaimerMin: 10 });
+const baseEnReadingReportSchema = createReadingReportSchema({ proseMin: 80, itemMin: 20, disclaimerMin: 20 });
+const baseZhReadingReportSchema = createReadingReportSchema({ proseMin: 40, itemMin: 10, disclaimerMin: 10 });
+
+type BaseDeepReadingReport = z.infer<typeof baseZhReadingReportSchema>;
+type ReportFieldKind = "prose" | "item";
+
+function isFieldLanguageConsistent(
+  value: string,
+  locale: "en" | "zh-Hans",
+  kind: ReportFieldKind,
+): boolean {
+  const trimmed = value.trim();
+  const hanCount = (trimmed.match(HAN_CHAR_RE) ?? []).length;
+  const latinWordCount = (trimmed.match(LATIN_WORD_RE) ?? []).length;
+
+  if (locale === "zh-Hans") {
+    const minHan = kind === "prose" ? 20 : 6;
+    if (hanCount < minHan) return false;
+    if (ENGLISH_PROSE_RUN_RE.test(trimmed)) return false;
+    const minHanPerLatinWord = kind === "prose" ? 2 : 1.5;
+    return hanCount >= Math.ceil(latinWordCount * minHanPerLatinWord);
+  }
+
+  const minLatinWords = kind === "prose" ? 10 : 3;
+  const maxAllowedHan = kind === "prose" ? 4 : 2;
+  if (latinWordCount < minLatinWords) return false;
+  if (hanCount > maxAllowedHan || CJK_SENTENCE_PUNCT_RE.test(trimmed)) return false;
+  return true;
+}
+
+export function validateDeepReadingLanguage(
+  report: Pick<
+    BaseDeepReadingReport,
+    "directAnswer" | "whyThisReading" | "whatMattersMost" | "whatToDoNext" | "uncertaintyAndBoundaries" | "disclaimer"
+  >,
+  locale: "en" | "zh-Hans",
+): { valid: boolean; invalidFields: string[] } {
+  const invalidFields: string[] = [];
+  const check = (value: string, fieldPath: string, kind: ReportFieldKind) => {
+    if (!isFieldLanguageConsistent(value, locale, kind)) {
+      invalidFields.push(fieldPath);
+    }
+  };
+
+  check(report.directAnswer, "directAnswer", "prose");
+  check(report.whyThisReading, "whyThisReading", "prose");
+  report.whatMattersMost.forEach((item, index) => check(item, `whatMattersMost.${index}`, "item"));
+  report.whatToDoNext.forEach((item, index) => check(item, `whatToDoNext.${index}`, "item"));
+  check(report.uncertaintyAndBoundaries, "uncertaintyAndBoundaries", "prose");
+  check(report.disclaimer, "disclaimer", "item");
+
+  return { valid: invalidFields.length === 0, invalidFields };
+}
+
+function refineReportLanguage(
+  report: BaseDeepReadingReport,
+  locale: "en" | "zh-Hans",
+  ctx: z.RefinementCtx,
+) {
+  const result = validateDeepReadingLanguage(report, locale);
+  if (result.valid) return;
+  for (const field of result.invalidFields) {
+    const path = field.split(".").map((segment) => (/^\d+$/.test(segment) ? Number(segment) : segment));
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path,
+      message: locale === "zh-Hans"
+        ? "Chinese report field must be written in Simplified Chinese without English prose."
+        : "English report field must be written in English without Chinese prose.",
+    });
+  }
+}
+
+export const enReadingReportSchema = baseEnReadingReportSchema.superRefine((report, ctx) => {
+  refineReportLanguage(report, "en", ctx);
+});
+
+export const zhReadingReportSchema = baseZhReadingReportSchema.superRefine((report, ctx) => {
+  refineReportLanguage(report, "zh-Hans", ctx);
+});
 
 export function readingReportSchemaForLocale(locale: "en" | "zh-Hans") {
   return locale === "zh-Hans" ? zhReadingReportSchema : enReadingReportSchema;
@@ -169,7 +251,7 @@ export function readingReportSchemaForLocale(locale: "en" | "zh-Hans") {
 
 // Locale-aware fallback schema: preserves the original 80/20 quality bar for English prose
 // while allowing compact Chinese (CJK) prose at 40/10.
-export const readingReportSchema = zhReadingReportSchema.superRefine((report, ctx) => {
+export const readingReportSchema = baseZhReadingReportSchema.superRefine((report, ctx) => {
   const checkField = (value: string, path: Array<string | number>, englishMin: number) => {
     if (!CJK_REPORT_RE.test(value) && value.trim().length < englishMin) {
       ctx.addIssue({
@@ -207,14 +289,22 @@ export function validateDeepReadingEvidence(
   knowledge: DeepReadingKnowledgeBundle,
   scope: DeepReadingEvidenceScope,
 ): { valid: boolean; invalidEvidenceIds: string[] } {
-  const schema = scope.locale ? readingReportSchemaForLocale(scope.locale) : readingReportSchema;
-  const parsed = schema.safeParse(candidate);
+  const baseSchema = scope.locale === "zh-Hans"
+    ? baseZhReadingReportSchema
+    : scope.locale === "en"
+      ? baseEnReadingReportSchema
+      : readingReportSchema;
+  const parsed = baseSchema.safeParse(candidate);
   if (!parsed.success || parsed.data.interpretiveBasisReferences.length === 0) {
     return { valid: false, invalidEvidenceIds: ["EVIDENCE_REQUIRED"] };
   }
 
   if (parsed.data.readingVariant !== scope.readingVariant) {
     return { valid: false, invalidEvidenceIds: ["READING_VARIANT_MISMATCH"] };
+  }
+
+  if (scope.locale && !validateDeepReadingLanguage(parsed.data, scope.locale).valid) {
+    return { valid: false, invalidEvidenceIds: ["LANGUAGE_MISMATCH"] };
   }
 
   const evidenceById = new Map(knowledge.evidence.map((item) => [item.id, item]));
