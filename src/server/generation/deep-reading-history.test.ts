@@ -145,6 +145,8 @@ describe("delivered Deep Reading historical read-only regression", () => {
     const payload = await first.json();
     expect(payload.context).toMatchObject({ question: historicalSnapshot.coreQuestionAtCast, readOnly: true, castMethod: "mei_hua_current_time", methodVersion: historicalSnapshot.methodVersion });
     expect(payload.viewModel.coreLead).toContain("job change");
+    expect(payload.viewModel.changeItems).toEqual(historicalReport.whatMattersMost);
+    expect(payload.viewModel.actionSignals).toEqual([]);
     expect(payload).not.toHaveProperty("snapshot");
     expect(payload).not.toHaveProperty("output");
     await expect((await getReport()).json()).resolves.toEqual(payload);
@@ -241,10 +243,29 @@ describe("delivered Deep Reading historical read-only regression", () => {
       expect(html).toContain(historicalReport.directAnswer);
       expect(html).toContain(historicalReport.whyThisReading);
       expect(html).toContain(historicalReport.uncertaintyAndBoundaries.replace(/'/g, "&#x27;"));
+      // Historical Mei Hua v3 renders with v3 section semantics without duplicating whatMattersMost as actionSignals
+      expect(html).toContain("What Matters Most");
+      expect(html).toContain("Boundaries &amp; What Remains Uncertain");
+      expect(html).not.toContain("What This Change Can Bring");
+      expect(html).not.toContain("When It’s Worth Taking Action");
+      expect(html).not.toContain("Signals that it’s worth taking action:");
+      expect(html).not.toContain("More suitable to keep observing if:");
+      expect(html.split(historicalReport.whatMattersMost[0]).length - 1).toBe(1);
     }
     expect(row).toEqual(before);
     expect(begin).not.toHaveBeenCalled();
     expect(workflowStarter.startDeepReadingWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("renders historical Mei Hua v3 in Chinese with v3 headings and no duplicate whatMattersMost", async () => {
+    const htmlZh = renderToStaticMarkup(await ReadingPage({ pageMode: "deep", locale: "zh-Hans", searchParams: Promise.resolve({ session: castingId }) }));
+    expect(htmlZh).toContain("最值得关注的要点");
+    expect(htmlZh).toContain("解读边界与待观察条件");
+    expect(htmlZh).not.toContain("这件事可能带来什么变化");
+    expect(htmlZh).not.toContain("什么情况下值得行动");
+    expect(htmlZh).not.toContain("值得行动的信号：");
+    expect(htmlZh).not.toContain("更适合继续观察的信号：");
+    expect(htmlZh.split(historicalReport.whatMattersMost[0]).length - 1).toBe(1);
   });
 
   it("routes historical Choice directly to its read-only saved result instead of pretending it is a current method", async () => {
@@ -261,6 +282,11 @@ describe("delivered Deep Reading historical read-only regression", () => {
     storeSnapshot(v1Snapshot, report);
     const html = renderToStaticMarkup(await ReadingPage({ pageMode: "deep", searchParams: Promise.resolve({ session: castingId }) }));
     expect(html).toContain("deep-reading-v2");
+    expect(html).toContain("What This Change Can Bring");
+    expect(html).toContain("When It’s Worth Taking Action");
+    expect(html).toContain("Signals that it’s worth taking action:");
+    expect(html).toContain("More suitable to keep observing if:");
+    expect(html).not.toContain("Boundaries &amp; What Remains Uncertain");
     for (const item of [...report.keyTensions, ...report.signalsToWatch]) expect(html).toContain(item);
     expect(html).toContain(report.situationMapping);
     expect(html).not.toContain("data-start-deep-reading");

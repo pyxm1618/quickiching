@@ -146,8 +146,11 @@ export type ActiveDeepReadingContextSnapshot = z.infer<typeof activeDeepReadingC
 
 const CJK_REPORT_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u;
 const HAN_CHAR_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/gu;
-const LATIN_WORD_RE = /[A-Za-z]+(?:['’-][A-Za-z]+)*/gu;
-const ENGLISH_PROSE_RUN_RE = /(?:[A-Za-z]+(?:['’-][A-Za-z]+)*[\s,;:()/"'—–-]+){5,}[A-Za-z]+(?:['’-][A-Za-z]+)*/u;
+const LATIN_CHAR_RE = /[A-Za-z]/gu;
+// High-confidence English prose run: 4+ consecutive lowercase English words.
+// Permits Title Case institutional/brand names (e.g. "The University of North Carolina at Chapel Hill")
+// and acronyms while rejecting embedded English prose sentences inside zh-Hans fields.
+const LOWERCASE_ENGLISH_PROSE_RUN_RE = /(?:^|[\s,;:()/"'—–-])(?:[a-z]+(?:['’-][a-z]+)*[\s,;:()/"'—–-]+){3,}[a-z]+(?:['’-][a-z]+)*(?=$|[\s.,!?;:()/"'—–-])/u;
 const CJK_SENTENCE_PUNCT_RE = /[。！？]/u;
 
 function createReadingReportSchema(limits: { proseMin: number; itemMin: number; disclaimerMin: number }) {
@@ -177,19 +180,17 @@ function isFieldLanguageConsistent(
 ): boolean {
   const trimmed = value.trim();
   const hanCount = (trimmed.match(HAN_CHAR_RE) ?? []).length;
-  const latinWordCount = (trimmed.match(LATIN_WORD_RE) ?? []).length;
 
   if (locale === "zh-Hans") {
-    const minHan = kind === "prose" ? 20 : 6;
+    const minHan = kind === "prose" ? 12 : 5;
     if (hanCount < minHan) return false;
-    if (ENGLISH_PROSE_RUN_RE.test(trimmed)) return false;
-    const minHanPerLatinWord = kind === "prose" ? 2 : 1.5;
-    return hanCount >= Math.ceil(latinWordCount * minHanPerLatinWord);
+    if (LOWERCASE_ENGLISH_PROSE_RUN_RE.test(trimmed)) return false;
+    return true;
   }
 
-  const minLatinWords = kind === "prose" ? 10 : 3;
+  const latinCharCount = (trimmed.match(LATIN_CHAR_RE) ?? []).length;
   const maxAllowedHan = kind === "prose" ? 4 : 2;
-  if (latinWordCount < minLatinWords) return false;
+  if (latinCharCount === 0) return false;
   if (hanCount > maxAllowedHan || CJK_SENTENCE_PUNCT_RE.test(trimmed)) return false;
   return true;
 }
