@@ -3,7 +3,7 @@ import { isNonCanonicalVercelDeployment } from "./src/lib/vercel-deployment.mjs"
 
 export function buildContentSecurityPolicy(environment = process.env) {
   const scriptSources = ["'self'", "'unsafe-inline'", "https://www.googletagmanager.com", "https://*.clarity.ms", "https://challenges.cloudflare.com"];
-  const imageSources = ["'self'", "data:", "https://*.google-analytics.com", "https://www.googletagmanager.com", "https://*.clarity.ms", "https://c.bing.com", "https://startupfa.me", "https://www.betterlaunch.co", "https://shipstry.com"];
+  const imageSources = ["'self'", "data:", "https://*.google-analytics.com", "https://www.googletagmanager.com", "https://*.clarity.ms", "https://c.bing.com", "https://startupfa.me", "https://www.betterlaunch.co", "https://shipstry.com", "https://launchkiwi.com", "https://saascubes.com", "https://launchbuck.com"];
   const connectSources = ["'self'", "https://*.google-analytics.com", "https://*.analytics.google.com", "https://www.googletagmanager.com", "https://*.clarity.ms", "https://c.bing.com", "https://challenges.cloudflare.com"];
   const frameSources = ["https://challenges.cloudflare.com"];
 
