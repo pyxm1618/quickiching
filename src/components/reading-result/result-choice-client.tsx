@@ -103,7 +103,9 @@ export function ResultChoiceView({
       ? (zh ? `动爻：第 ${reading.changingLines.join("、")} 爻` : `Changing line${reading.changingLines.length > 1 ? "s" : ""}: ${reading.changingLines.join(", ")}`)
       : (zh ? "无动爻" : "No changing lines")
     : "";
+  const hasLockedQuestion = Boolean(reading?.question?.trim());
   const question = reading?.question?.trim() || (reading ? (zh ? "本次起卦未记录问题" : "No question was recorded for this cast.") : "");
+  const restartHref = zh ? "/zh" : "/";
 
   return (
     <main
@@ -213,7 +215,21 @@ export function ResultChoiceView({
           aria-label={zh ? "选择解读方式" : "Choose a reading"}
           data-result-choice-continuation={continuation?.state}
         >
-          {continuation?.state === "auth-required" ? (
+          {!hasLockedQuestion && (!continuation || continuation.state === "auth-required") ? (
+            <>
+              <Link href={freeHref} className={styles.deepAction} data-result-choice-free>
+                <strong>{zh ? "免费解卦" : "Free Reading"}</strong>
+              </Link>
+              <Link href={restartHref} prefetch={false} className={styles.freeAction} data-result-choice-restart>
+                {zh ? "带着问题重新起卦" : "Start a New Reading with a Question"}
+              </Link>
+              <p className={styles.continuationStatus} role="status" data-result-choice-deep-needs-question="true">
+                {zh
+                  ? "深度解读需要起卦时输入核心问题。你可以先查看免费解卦，或带着问题重新起卦。"
+                  : "Deep Reading requires a core question entered before casting. View your Free Reading, or start a new reading with a question."}
+              </p>
+            </>
+          ) : continuation?.state === "auth-required" ? (
             <>
               <Link
                 href={continuation.intent === "deep" ? continuation.signinHref ?? deepHref : continuation.alternateSigninHref ?? deepHref}

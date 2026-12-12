@@ -31,6 +31,8 @@ describe("Authentication intent pages", () => {
     expect(zhSignupSource).toContain('<AuthShell locale="zh-Hans">');
     expect(zhSigninSource).toContain('locale="zh-Hans"');
     expect(zhSignupSource).toContain('locale="zh-Hans"');
+    expect(zhSigninSource).toContain('"/zh",\n    )');
+    expect(zhSignupSource).toContain('"/zh",\n    )');
   });
 
   it("provides reciprocal Sign in and Sign up navigation while preserving callback context", () => {

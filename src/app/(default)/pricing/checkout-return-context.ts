@@ -62,6 +62,21 @@ export function writeCheckoutReturnContext(storage: StorageLike, context: Checko
   storage.setItem(CHECKOUT_RETURN_CONTEXT_KEY, JSON.stringify(context));
 }
 
+export function writeCheckoutReturnContextToStorages(
+  storages: ReadonlyArray<Pick<Storage, "setItem"> | null | undefined>,
+  context: CheckoutReturnContext,
+): void {
+  const serialized = JSON.stringify(context);
+  for (const storage of storages) {
+    if (!storage) continue;
+    try {
+      storage.setItem(CHECKOUT_RETURN_CONTEXT_KEY, serialized);
+    } catch {
+      // Best effort: restricted storage contexts (e.g. private browsing) should not block checkout.
+    }
+  }
+}
+
 export function readCheckoutReturnContext(
   storage: StorageLike,
   nowMs: number = Date.now(),
@@ -81,6 +96,39 @@ export function readCheckoutReturnContext(
   }
 }
 
+export function readCheckoutReturnContextFromStorages(
+  storages: ReadonlyArray<StorageLike | null | undefined>,
+  nowMs: number = Date.now(),
+  expectedOrderId?: string,
+): CheckoutReturnContext | null {
+  let firstValid: CheckoutReturnContext | null = null;
+  for (const storage of storages) {
+    if (!storage) continue;
+    try {
+      const candidate = readCheckoutReturnContext(storage, nowMs);
+      if (!candidate) continue;
+      if (expectedOrderId && candidate.orderId === expectedOrderId) return candidate;
+      if (!firstValid) firstValid = candidate;
+    } catch {
+      // Ignore inaccessible storage areas and continue checking remaining storages.
+    }
+  }
+  return expectedOrderId ? null : firstValid;
+}
+
 export function clearCheckoutReturnContext(storage: StorageLike): void {
   storage.removeItem(CHECKOUT_RETURN_CONTEXT_KEY);
+}
+
+export function clearCheckoutReturnContextFromStorages(
+  storages: ReadonlyArray<Pick<Storage, "removeItem"> | null | undefined>,
+): void {
+  for (const storage of storages) {
+    if (!storage) continue;
+    try {
+      storage.removeItem(CHECKOUT_RETURN_CONTEXT_KEY);
+    } catch {
+      // Ignore inaccessible storage areas during cleanup.
+    }
+  }
 }

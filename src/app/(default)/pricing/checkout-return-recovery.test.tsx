@@ -123,11 +123,16 @@ vi.mock("next/navigation", () => ({
 // Setup DOM globals before importing component
 const mockDoc = new MockDocument();
 const mockStorage = new MockSessionStorage();
+const mockLocalStorage = new MockSessionStorage();
 const mockAssign = vi.fn();
+const mockFetch = vi.fn();
 
 const mockWindow: any = {
   get sessionStorage() {
     return mockStorage;
+  },
+  get localStorage() {
+    return mockLocalStorage;
   },
   location: {
     assign: (url: string) => mockAssign(url),
@@ -150,6 +155,7 @@ mockDoc.defaultView = mockWindow;
 (globalThis as any).Node = MockNode;
 (globalThis as any).document = mockDoc;
 (globalThis as any).window = mockWindow;
+(globalThis as any).fetch = mockFetch;
 
 async function flushMicrotasks() {
   for (let i = 0; i < 20; i++) {
@@ -254,6 +260,45 @@ describe("checkout return reconciliation", () => {
       elapsedMs: CHECKOUT_CONFIRMATION_WINDOW_MS,
     })).toBe("delayed");
   });
+
+  it("prioritizes authoritative server orderStatus === paid even when credits did not increase due to concurrent spend", () => {
+    const context: CheckoutReturnContext = {
+      orderId: "order-concurrent",
+      creditsBeforeCheckout: 1,
+      createdAt: 1,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+
+    expect(resolveCheckoutReturnPhase({
+      orderId: "order-concurrent",
+      context,
+      credits: 0,
+      orderStatus: "paid",
+    })).toBe("confirmed");
+
+    expect(resolveCheckoutReturnPhase({
+      orderId: "order-without-local-context",
+      context: null,
+      credits: 0,
+      orderStatus: "paid",
+    })).toBe("confirmed");
+
+    expect(resolveCheckoutReturnPhase({
+      orderId: "order-pending-without-context",
+      context: null,
+      credits: 0,
+      orderStatus: "checkout_created",
+      elapsedMs: 1_000,
+    })).toBe("checking");
+
+    expect(resolveCheckoutReturnPhase({
+      orderId: "order-pending-without-context",
+      context: null,
+      credits: 0,
+      orderStatus: "checkout_created",
+      elapsedMs: CHECKOUT_CONFIRMATION_WINDOW_MS,
+    })).toBe("delayed");
+  });
 });
 
 describe("CheckoutReturnRecovery actual React component lifecycle", () => {
@@ -266,6 +311,11 @@ describe("CheckoutReturnRecovery actual React component lifecycle", () => {
     mockRouter.replace.mockClear();
     mockAssign.mockClear();
     mockStorage.clear();
+    mockLocalStorage.clear();
+    mockFetch.mockReset().mockResolvedValue({
+      ok: true,
+      json: async () => ({ orderStatus: null }),
+    });
     container = mockDoc.createElement("div");
     root = createRoot(container as any);
   });
@@ -414,15 +464,85 @@ describe("CheckoutReturnRecovery actual React component lifecycle", () => {
     expect(mockAssign).not.toHaveBeenCalled();
   });
 
-  it("does not reconcile or confirm when the return URL has only an orderId", async () => {
+  it("exits when the return URL has only an orderId and the server confirms no matching order exists", async () => {
     await renderAndFlush(root, React.createElement(CheckoutReturnRecovery, {
       credits: 99,
       orderId: "ord-url-only",
     }));
     await advanceTimersAndFlush(0);
 
+    expect(mockFetch).toHaveBeenCalledWith(
+      "/api/user/me?orderId=ord-url-only",
+      expect.objectContaining({ cache: "no-store" }),
+    );
     expect(mockRouter.replace).toHaveBeenCalledWith("/pricing");
     expect(mockRouter.refresh).not.toHaveBeenCalled();
     expect(mockAssign).not.toHaveBeenCalled();
+  });
+
+  it("recovers and confirms via server orderStatus even when local storage context is absent", async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ orderStatus: "paid", availableCredits: 3 }),
+    });
+
+    await renderAndFlush(root, React.createElement(CheckoutReturnRecovery, {
+      credits: 0,
+      orderId: "ord-cross-device",
+    }));
+    await advanceTimersAndFlush(0);
+
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+    const refreshesAfterPaid = mockRouter.refresh.mock.calls.length;
+    await advanceTimersAndFlush(10_000);
+    expect(mockRouter.refresh.mock.calls.length).toBe(refreshesAfterPaid);
+  });
+
+  it("polls server orderStatus when local context is absent and order is still checkout_created until paid", async () => {
+    let status = "checkout_created";
+    mockFetch.mockImplementation(async () => ({
+      ok: true,
+      json: async () => ({ orderStatus: status, availableCredits: status === "paid" ? 5 : 0 }),
+    }));
+
+    await renderAndFlush(root, React.createElement(CheckoutReturnRecovery, {
+      credits: 0,
+      orderId: "ord-mobile-return",
+    }));
+    await advanceTimersAndFlush(0);
+
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    await advanceTimersAndFlush(5000);
+    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+
+    status = "paid";
+    await advanceTimersAndFlush(5000);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+
+    const refreshesAtConfirm = mockRouter.refresh.mock.calls.length;
+    await advanceTimersAndFlush(10_000);
+    expect(mockRouter.refresh.mock.calls.length).toBe(refreshesAtConfirm);
+  });
+
+  it("recovers checkout context from localStorage when sessionStorage was cleared in a new tab", async () => {
+    const initialContext: CheckoutReturnContext = {
+      returnUrl: "/readings/deep?session=cross-tab-cast",
+      creditsBeforeCheckout: 0,
+      orderId: "ord-local-fallback",
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 10 * 60_000,
+    };
+    writeCheckoutReturnContext(mockLocalStorage as unknown as Storage, initialContext);
+
+    await renderAndFlush(root, React.createElement(CheckoutReturnRecovery, {
+      credits: 0,
+      orderId: "ord-local-fallback",
+    }));
+    await advanceTimersAndFlush(0);
+
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    await advanceTimersAndFlush(5000);
+    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
   });
 });

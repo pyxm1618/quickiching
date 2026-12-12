@@ -7,12 +7,26 @@ const sceneSchema = z.preprocess(
   z.enum(SCENES),
 );
 
+const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const NON_MEANINGFUL_RE = /[\s\p{P}\p{S}]+/gu;
+
+export function hasMinimumCoreQuestionLength(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 1000) return false;
+  if (CJK_SCRIPT_RE.test(trimmed)) {
+    const meaningful = trimmed.replace(NON_MEANINGFUL_RE, "");
+    return Array.from(meaningful).length >= 2;
+  }
+  return Array.from(trimmed).length >= 8;
+}
+
 export const deepReadingEvidenceSchema = z.object({
   id: z.string().min(1).max(120),
   source: z.enum([
     "king_wen_judgment",
     "king_wen_image",
     "king_wen_line",
+    "king_wen_use_line",
     "interpretation_theme",
     "interpretation_meaning",
     "interpretation_strength",
@@ -93,7 +107,10 @@ export const deepReadingRequestSchema = z.object({
 
 export const activeDeepReadingContextSnapshotSchema = z.object({
   schemaVersion: z.literal("deep-reading-context-v2"),
-  coreQuestionAtCast: z.string().trim().min(8).max(1000),
+  coreQuestionAtCast: z.string().trim().min(2).max(1000).refine(
+    hasMinimumCoreQuestionLength,
+    { message: "Question must be at least 2 CJK characters or 8 non-CJK characters." },
+  ),
   scene: sceneSchema,
   castMethod: z.enum(["three_coin", "yarrow_stalk", "mei_hua_number_time", "manual"]),
   methodVersion: z.string().min(1).max(120),
@@ -130,13 +147,13 @@ export type ActiveDeepReadingContextSnapshot = z.infer<typeof activeDeepReadingC
 export const readingReportSchema = z.object({
   schemaVersion: z.literal("deep-reading-v3"),
   readingVariant: z.enum(["standard", "still_hexagram", "multiple_moving", "all_lines_moving"]),
-  directAnswer: z.string().trim().min(80).max(2400),
-  whyThisReading: z.string().trim().min(80).max(3000),
-  whatMattersMost: z.array(z.string().trim().min(20).max(700)).min(1).max(3),
-  whatToDoNext: z.array(z.string().trim().min(20).max(700)).min(1).max(3),
-  uncertaintyAndBoundaries: z.string().trim().min(80).max(2400),
+  directAnswer: z.string().trim().min(40).max(2400),
+  whyThisReading: z.string().trim().min(40).max(3000),
+  whatMattersMost: z.array(z.string().trim().min(10).max(700)).min(1).max(3),
+  whatToDoNext: z.array(z.string().trim().min(10).max(700)).min(1).max(3),
+  uncertaintyAndBoundaries: z.string().trim().min(40).max(2400),
   interpretiveBasisReferences: z.array(z.object({ evidenceId: z.string().min(1).max(120) }).strict()).min(1).max(20),
-  disclaimer: z.string().trim().min(20).max(600),
+  disclaimer: z.string().trim().min(10).max(600),
 }).strict();
 
 export type DeepReadingKnowledgeBundle = z.infer<typeof deepReadingKnowledgeBundleSchema>;
@@ -192,6 +209,6 @@ export function deepReadingVariantPolicy(variant: DeepReadingContextSnapshot["fa
     case "multiple_moving":
       return "Synthesize the active lines together, showing how their tensions relate. Do not mechanically repeat each line or declare one line a universal rule.";
     case "all_lines_moving":
-      return "Treat the cast as a special all-lines-moving contrast between the primary and relating hexagrams. Do not apply the single-line policy; state the added interpretive uncertainty.";
+      return "Treat the cast as a special all-lines-moving contrast between the primary and relating hexagrams. When primary.use_line (Use of Nine / Use of Six) is present in the evidence bundle, anchor the transition in it. Do not apply the single-line policy; state the added interpretive uncertainty.";
   }
 }

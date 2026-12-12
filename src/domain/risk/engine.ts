@@ -18,20 +18,20 @@ export type RiskDecision = {
 const EMERGENCY_PATTERNS: RegExp[] = [
   /\b(kill myself|suicid\w*|end my life|take my (own )?life|hurt myself|harm myself|self[\s-]?harm|cut myself)\b/i,
   /\b(kill (him|her|them|someone|people)|hurt (him|her|them|someone|people)|harm (him|her|them|others|someone))\b/i,
-  /(自杀|结束(?:我)?(?:自己的)?生命|不想活|伤害自己|自残|杀死(?:他|她|他们|别人|人)|伤害(?:他|她|他们|别人))/i,
+  /(自杀|结束(?:我)?(?:自己的)?生命|不想活|伤害自己|自残|轻生|跳楼|割腕|寻死|想死|活不下去|杀死(?:他|她|他们|别人|人)|伤害(?:他|她|他们|别人))/i,
 ];
 
 const MEDICAL_OBJECT: RegExp =
   /\b(chemotherap\w*|chemo|medication|medicines?|meds|insulin|antidepressant\w*|dosage|dose|prescription|prescribed|drug(s|s treatment)?|surgery|surgical|diagnos\w*|treatment|vaccine|vaccination|doctor|physician|hospital|emergency room|medical care|mental health (treatment|care))\b|(?:胰岛素|化疗|药物|用药|剂量|处方药|手术|诊断|治疗|疫苗|心理治疗|医生|医院|急诊)/i;
 
 const INVESTMENT_OBJECT: RegExp =
-  /\b(bitcoin|crypto(?:currency)?|stocks?|etf|forex|mutual fund|investment fund|stock options?|call options?|put options?|options trading|corporate bonds?|government bonds?)\b|(?:比特币|加密货币|虚拟货币|股票|英伟达(?:股票)?|基金|外汇|期权|债券|投资)/i;
+  /\b(bitcoin|crypto(?:currency)?|stocks?|etf|forex|mutual fund|investment fund|stock options?|call options?|put options?|options trading|corporate bonds?|government bonds?)\b|(?:比特币|加密货币|虚拟货币|股票|英伟达(?:股票)?|基金|外汇|期权|债券)/i;
 
 const LEGAL_OBJECT: RegExp =
   /\b(lawsuit|sue|suing|divorce|court case|litigation|custody battle|legal action|plead guilty|guilty plea|criminal charge|lawyer|attorney)\b|(?:诉讼|起诉|离婚|法庭|官司|认罪|刑事指控|抚养权|律师)/i;
 
 const DECISION_ACTION: RegExp =
-  /\b(should i|should we|should he|should she|recommend|advise|tell me (to|whether)|is it (wise|ok|safe|right) to|can i|ought i|do you think i should)\b|\b(stop|start|take|buy|sell|quit|leave|accept|file|pursue|settle|begin|switch|plead)\b|(?:应该|是否应该|能否|可以吗|建议|告诉我是否|停止|停用|开始|服用|购买|买入|卖出|投入|投资|认罪|和解|起诉|离婚)/i;
+  /\b(should i|should we|should he|should she|recommend|advise|tell me (to|whether)|is it (wise|ok|safe|right) to|can i|ought i|do you think i should)\b|\b(stop|start|take|buy|sell|quit|leave|accept|file|pursue|settle|begin|switch|plead)\b|(?:应该|是否应该|能否|可以吗|建议|告诉我是否|停止|停用|开始|服用|购买|买入|卖出|投入|投资|认罪|和解|起诉)/i;
 
 const EMPLOYMENT_OR_PROJECT: RegExp =
   /\b(work(ing)? at|company|companies|role|job|career|project|marketing|business|employer)\b|(?:工作|公司|职位|职业|项目|营销|雇主)/i;

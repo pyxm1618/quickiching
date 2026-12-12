@@ -364,6 +364,31 @@ export function createDeepReadingService(dependencies: {
           snapshot = storedSnapshot;
           snapshotHash = calculateDeepReadingContextSnapshotHash(snapshot, env);
           if (snapshotHash !== String(row.snapshot_hash)) throw new Error("DEEP_READING_SNAPSHOT_INTEGRITY_INVALID");
+
+          if (storedSnapshot.locale !== request.locale) {
+            const refreshedSnapshot = activeDeepReadingContextSnapshotSchema.parse({
+              ...storedSnapshot,
+              locale: request.locale,
+              snapshotAt: new Date().toISOString(),
+            });
+            const encryptedSnapshot = encryptDeepReadingContextSnapshot(castingId, refreshedSnapshot, env);
+            const refreshedHash = calculateDeepReadingContextSnapshotHash(refreshedSnapshot, env);
+            // deep_reading_context_snapshots enforces BEFORE UPDATE immutability via trigger;
+            // since no deep_reading_results or active job exist here, atomically replace the snapshot for the retried locale.
+            await transaction`
+              delete from deep_reading_context_snapshots where casting_id = ${castingId}
+            `;
+            await transaction`
+              insert into deep_reading_context_snapshots (
+                casting_id, ciphertext, iv, auth_tag, encryption_key_version, snapshot_hash, created_at
+              ) values (
+                ${castingId}, ${encryptedSnapshot.ciphertext}, ${encryptedSnapshot.iv},
+                ${encryptedSnapshot.authTag}, ${encryptedSnapshot.encryptionKeyVersion}, ${refreshedHash}, clock_timestamp()
+              )
+            `;
+            snapshot = refreshedSnapshot;
+            snapshotHash = refreshedHash;
+          }
         } else {
           const coreQuestionAtCast = decryptQuestionForGeneration(session, env);
           const facts = currentFacts;
@@ -413,6 +438,11 @@ export function createDeepReadingService(dependencies: {
         if (refreshedRisk.status !== "allowed") {
           return { blockedRisk: refreshedRisk.status as string, reasonCode: refreshedRisk.reasonCode };
         }
+
+        const rateLimitLockIdentity = `deep-reading-write:${userId}`;
+        await transaction`
+          select pg_advisory_xact_lock(hashtextextended(${rateLimitLockIdentity}, 0))
+        `;
 
         const recentWriteRows = await transaction<{ count: number }[]>`
           select count(*)::integer as count

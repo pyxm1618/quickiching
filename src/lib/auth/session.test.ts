@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   devSignIn,
   getCurrentUser,
+  resolveSession,
+  resolveSessionStrict,
   AuthInfrastructureUnavailableError,
   parseAnonymousOwnerKeys,
   signAnonymousCookieValue,
@@ -75,5 +77,8 @@ describe("development authentication isolation", () => {
 
     await expect(getCurrentUser()).rejects.toBeInstanceOf(AuthInfrastructureUnavailableError);
     await expect(getCurrentUser({ allowUnavailable: true })).resolves.toBeNull();
+    await expect(resolveSessionStrict(new Headers())).rejects.toBeInstanceOf(AuthInfrastructureUnavailableError);
+    await expect(resolveSession(new Headers(), { allowUnavailable: false })).rejects.toBeInstanceOf(AuthInfrastructureUnavailableError);
+    await expect(resolveSession(new Headers())).resolves.toBeNull();
   });
 });

@@ -11,7 +11,9 @@ export const HISTORICAL_THREE_COIN_SNAPSHOT_VERSION = "deep-reading-context-v1";
 export type ReadableCastingMethod = z.infer<typeof deterministicFactsSchema>["method"] | typeof HISTORICAL_MEI_HUA_METHOD;
 
 const snapshotFields = activeDeepReadingContextSnapshotSchema.innerType();
+const historicalCoreQuestionSchema = z.string().trim().min(8).max(1000);
 const historicalMeiHuaSnapshotSchema = snapshotFields.extend({
+  coreQuestionAtCast: historicalCoreQuestionSchema,
   castMethod: z.literal(HISTORICAL_MEI_HUA_METHOD),
   methodVersion: z.literal(HISTORICAL_MEI_HUA_VERSION),
   facts: deterministicFactsSchema.extend({
@@ -38,6 +40,7 @@ const historicalEnrichmentSchema = z.object({
 });
 
 const historicalThreeCoinSnapshotSchema = snapshotFields.omit({ locale: true }).extend({
+  coreQuestionAtCast: historicalCoreQuestionSchema,
   schemaVersion: z.literal(HISTORICAL_THREE_COIN_SNAPSHOT_VERSION),
   castMethod: z.literal("three_coin"),
   methodVersion: z.literal("three-coin-v1"),

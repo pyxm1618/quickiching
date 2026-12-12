@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -116,5 +117,11 @@ describe("hexagram hub inbound anchors", () => {
     expect(chineseCopy).not.toMatch(/\b\p{Script=Latin}{2,}\b/u);
     expect(englishCopy).not.toMatch(/Quick ?I ?Ching/iu);
     expect(chineseCopy).not.toMatch(/Quick ?I ?Ching/iu);
+  });
+
+  it("disables automatic prefetching on the 64 visually hidden SEO detail links", () => {
+    const source = readFileSync(new URL("./(default)/hexagrams/hexagrams-experience.tsx", import.meta.url), "utf8");
+    const seoLink = /<Link[\s\S]*?data-seo-inbound-anchor=\{item\.primaryKeyword\}[\s\S]*?>/u.exec(source)?.[0] ?? "";
+    expect(seoLink).toContain("prefetch={false}");
   });
 });

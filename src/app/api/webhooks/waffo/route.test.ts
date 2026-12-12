@@ -90,6 +90,14 @@ describe("CP4 Waffo webhook route", () => {
     expect(mocks.startWorkflow).toHaveBeenCalledWith("inbox-1");
   });
 
+  it("acknowledges ignored events with 200 without starting the outbox workflow", async () => {
+    mocks.ingest.mockResolvedValue({ disposition: "ignored", duplicate: null, inboxId: "inbox-ignored" });
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ disposition: "ignored", duplicate: null });
+    expect(mocks.startWorkflow).not.toHaveBeenCalled();
+  });
+
   it("cancels a chunked body as soon as it crosses the byte limit without Content-Length", async () => {
     let cancelled = false;
     let sentOversizedChunk = false;

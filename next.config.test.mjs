@@ -99,3 +99,30 @@ describe("Next.js crawler indexing headers", () => {
     })).toEqual([{ key: "X-Robots-Tag", value: "noindex, nofollow" }]);
   });
 });
+
+describe("Next.js static asset caching headers", () => {
+  it("applies immutable long-lived caching to hashed runtime asset directories and long-lived caching to optimized static directories", async () => {
+    const config = await getConfig();
+    const headerGroups = await config.headers();
+    const cacheControlFor = (source) =>
+      headerGroups.find((group) => group.source === source)?.headers.find((header) => header.key === "Cache-Control")?.value;
+
+    expect(cacheControlFor("/performance/:asset")).toContain("max-age=31536000");
+    expect(cacheControlFor("/performance/:asset")).toContain("immutable");
+    expect(cacheControlFor("/ai-deep-reading/runtime/:asset")).toContain("max-age=31536000");
+    expect(cacheControlFor("/ai-deep-reading/runtime/:asset")).toContain("immutable");
+
+    for (const source of [
+      "/hexagram-detail/delivery/:asset",
+      "/hexagrams/delivery/:asset",
+      "/ritual/decor/:asset",
+      "/navigation/:asset",
+      "/mei-hua/:asset",
+      "/partner-badges/:asset",
+    ]) {
+      const value = cacheControlFor(source);
+      expect(value, source).toContain("public");
+      expect(value, source).toContain("max-age=604800");
+    }
+  });
+});

@@ -366,4 +366,34 @@ describe("static hexagram detail page", () => {
     );
     expect(html).not.toContain("data-seo-inbound-anchor");
   });
+
+  it("numbers table-of-contents and section headings sequentially without skipping 05", async () => {
+    for (const number of [1, 2, 3, 23, 64] as const) {
+      const knowledge = await loadPublicHexagramKnowledge(number);
+      const hasSpecialCases = knowledge.detail.specialReadingCases.some((entry) => entry.rendering.editorialRendering);
+      const expectedRelationsNumber = hasSpecialCases ? "06" : "05";
+      const expectedTocNumbers = hasSpecialCases
+        ? ["01", "02", "03", "04", "05", "06"]
+        : ["01", "02", "03", "04", "05"];
+
+      for (const locale of ["en", "zh-Hans"] as const) {
+        const html = renderToStaticMarkup(
+          <HexagramDetailPageView
+            locale={locale}
+            knowledge={knowledge}
+            seo={hexagramSeoFor(number, locale)}
+            content={locale === "zh-Hans" ? zhHansHexagramContent(number) : undefined}
+            previous={number > 1 ? CLASSICAL_HEXAGRAMS[number - 2] : null}
+            next={number < 64 ? CLASSICAL_HEXAGRAMS[number] : null}
+          />,
+        );
+        const navHtml = html.match(/<nav[^>]*aria-label="(?:On this page|本页目录)"[^>]*>([\s\S]*?)<\/nav>/u)?.[1] ?? "";
+        const tocNumbers = [...navHtml.matchAll(/<a[^>]*><span>(\d{2})<\/span>/gu)].map((match) => match[1]);
+        expect(tocNumbers, `${locale}:${number}`).toEqual(expectedTocNumbers);
+        expect(html, `${locale}:${number}`).toContain(
+          `id="hexagram-relations-title" class="${html.match(/id="hexagram-meaning-title" class="([^"]+)"/u)?.[1] ?? ""}"><span aria-hidden="true">${expectedRelationsNumber}</span>`,
+        );
+      }
+    }
+  });
 });

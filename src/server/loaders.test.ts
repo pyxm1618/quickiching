@@ -134,10 +134,34 @@ describe("commercial account loaders", () => {
     expect(query.slice(1)).toContain("user-1");
   });
 
-  it("does not disguise a decryption failure as an untitled reading", async () => {
-    mocks.getPostgresClient.mockReturnValue(vi.fn(async () => [privateRow]));
-    mocks.decryptQuestionForGeneration.mockImplementation(() => { throw new Error("QUESTION_KEY_UNAVAILABLE"); });
-    await expect(loadMyReadings()).rejects.toThrow("QUESTION_KEY_UNAVAILABLE");
+  it("isolates a single decryption failure without disguising it as untitled or failing the entire list", async () => {
+    const validRow = {
+      ...privateRow,
+      id: "33333333-3333-4333-8333-333333333333",
+      question_version_id: "44444444-4444-4444-8444-444444444444",
+    };
+    mocks.getPostgresClient.mockReturnValue(vi.fn(async () => [privateRow, validRow]));
+    mocks.decryptQuestionForGeneration.mockImplementation((row: Record<string, unknown>) => {
+      if (row.id === privateRow.id) throw new Error("QUESTION_KEY_UNAVAILABLE");
+      return "healthy question";
+    });
+    const readings = await loadMyReadings();
+    expect(readings).toHaveLength(1);
+    expect(readings[0]?.id).toBe(validRow.id);
+    expect(readings[0]?.question).toBe("healthy question");
+  });
+
+  it("exposes activeJobStatus when loadCastingView finds an in-progress deep reading job", async () => {
+    mocks.getPostgresClient.mockReturnValue(vi.fn(async () => [{
+      ...privateRow,
+      reading_output: null,
+      reading_job_id: null,
+      active_job_status: "running",
+    }]));
+
+    const view = await loadCastingView(privateRow.id);
+    expect(view?.reading).toBeNull();
+    expect(view?.activeJobStatus).toBe("running");
   });
 
   it("returns null only when the question version is absent", async () => {

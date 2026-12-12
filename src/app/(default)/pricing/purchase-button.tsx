@@ -8,7 +8,11 @@ import {
   checkoutFailurePresentation,
   createCheckoutRequestIdentityStore,
 } from "./checkout-request-identity";
-import { buildCheckoutReturnContext, writeCheckoutReturnContext } from "./checkout-return-context";
+import {
+  buildCheckoutReturnContext,
+  writeCheckoutReturnContext,
+  writeCheckoutReturnContextToStorages,
+} from "./checkout-return-context";
 import styles from "./purchase-button.module.css";
 
 type CheckoutResponseBody = {
@@ -16,11 +20,37 @@ type CheckoutResponseBody = {
   checkoutUrl?: unknown;
   expiresAt?: unknown;
   error?: unknown;
+  retryable?: unknown;
 };
+
+function safeLocalStorage(): Pick<Storage, "setItem"> | null {
+  try {
+    return typeof window !== "undefined" ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function handleCheckoutErrorOutcome(input: {
+  status: number;
+  body: CheckoutResponseBody | null;
+  productKey: ProductId;
+  locale: "en" | "zh-Hans";
+  requestIdentity: Pick<ReturnType<typeof createCheckoutRequestIdentityStore>, "retain" | "complete">;
+}): string {
+  const isTerminalNonRetryableConflict = input.status === 409 && input.body?.retryable === false;
+  if (isTerminalNonRetryableConflict) {
+    input.requestIdentity.complete(input.productKey);
+    return checkoutFailurePresentation(input.status, input.locale, { retryable: false }).message;
+  }
+  input.requestIdentity.retain(input.productKey);
+  return checkoutFailurePresentation(input.status, input.locale).message;
+}
 
 export function completeCheckoutNavigation(input: {
   body: CheckoutResponseBody | null;
   storage: Pick<Storage, "setItem">;
+  secondaryStorage?: Pick<Storage, "setItem"> | null;
   returnUrl?: string;
   creditsBeforeCheckout: number;
   nowMs: number;
@@ -55,13 +85,17 @@ export function completeCheckoutNavigation(input: {
     return false;
   }
 
-  writeCheckoutReturnContext(input.storage as Storage, buildCheckoutReturnContext({
+  const context = buildCheckoutReturnContext({
     returnUrl: input.returnUrl,
     creditsBeforeCheckout: input.creditsBeforeCheckout,
     orderId: body.orderId,
     createdAt: nowMs,
     expiresAt,
-  }));
+  });
+  writeCheckoutReturnContext(input.storage as Storage, context);
+  if (input.secondaryStorage) {
+    writeCheckoutReturnContextToStorages([input.secondaryStorage], context);
+  }
   input.beforeNavigate();
   input.navigate(checkoutUrl.toString());
   return true;
@@ -109,14 +143,20 @@ export function PurchaseButton({
       const body = await response.json().catch(() => null) as CheckoutResponseBody | null;
 
       if (!response.ok) {
-        requestIdentity.retain(productKey);
-        setError(checkoutFailurePresentation(response.status, locale).message);
+        setError(handleCheckoutErrorOutcome({
+          status: response.status,
+          body,
+          productKey,
+          locale,
+          requestIdentity,
+        }));
         return;
       }
 
       const completed = completeCheckoutNavigation({
         body,
         storage: window.sessionStorage,
+        secondaryStorage: safeLocalStorage(),
         returnUrl,
         creditsBeforeCheckout,
         nowMs: Date.now(),

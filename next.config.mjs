@@ -74,11 +74,24 @@ const nextConfig = {
     ];
   },
   async headers() {
+    const longLivedStaticAssetHeaders = [
+      { key: "Cache-Control", value: "public, max-age=604800, s-maxage=2592000, stale-while-revalidate=86400" },
+    ];
     return [
       {
         source: "/performance/:asset",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, s-maxage=31536000, immutable" }],
       },
+      {
+        source: "/ai-deep-reading/runtime/:asset",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, s-maxage=31536000, immutable" }],
+      },
+      { source: "/hexagram-detail/delivery/:asset", headers: longLivedStaticAssetHeaders },
+      { source: "/hexagrams/delivery/:asset", headers: longLivedStaticAssetHeaders },
+      { source: "/ritual/decor/:asset", headers: longLivedStaticAssetHeaders },
+      { source: "/navigation/:asset", headers: longLivedStaticAssetHeaders },
+      { source: "/mei-hua/:asset", headers: longLivedStaticAssetHeaders },
+      { source: "/partner-badges/:asset", headers: longLivedStaticAssetHeaders },
       {
         source: "/:path*",
         headers: [

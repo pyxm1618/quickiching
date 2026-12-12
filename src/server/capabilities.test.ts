@@ -412,6 +412,8 @@ describe("commercial capability matrix", () => {
     ["BETTER_AUTH_URL", "not-a-url", "BETTER_AUTH_URL", "auth"],
     ["BETTER_AUTH_URL", "https://user:password@auth.example.com", "BETTER_AUTH_URL", "auth"],
     ["AI_GATEWAY_BASE_URL", "ftp://gateway.example.com", "AI_GATEWAY_BASE_URL", "paidDeepReading"],
+    ["AI_MAX_REVIEW_OUTPUT_TOKENS", "0", "AI_MAX_REVIEW_OUTPUT_TOKENS", "paidDeepReading"],
+    ["AI_MAX_REVIEW_OUTPUT_TOKENS", "abc", "AI_MAX_REVIEW_OUTPUT_TOKENS", "paidDeepReading"],
     ["DATABASE_URL", "https://not-postgres.example.com", "DATABASE_URL", "auth"],
     ["EMAIL_FROM", "not-an-email", "EMAIL_FROM", "auth"],
     ["WAFFO_ENVIRONMENT", "sandbox", "WAFFO_ENVIRONMENT=test|prod", "checkout"],

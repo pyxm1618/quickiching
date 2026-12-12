@@ -7,7 +7,9 @@ export function authCapabilityStatus(
   env: Record<string, string | undefined> = process.env,
 ): CommercialCapabilityStatus | null {
   try {
-    return resolveCommercialCapabilities(env).capabilities.auth;
+    return resolveCommercialCapabilities(env, {
+      production: env.NODE_ENV === "production",
+    }).capabilities.auth;
   } catch {
     // Middleware and the auth route must fail closed if a capability flag is
     // malformed; startup validation still reports the actionable config error.

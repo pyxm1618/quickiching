@@ -68,4 +68,16 @@ describe("PricingExperience formal UI", () => {
     expect(html).toContain("consumed only after successful delivery");
     expect(html).toContain("Three-Coin · Yarrow Stalks · Mei Hua Yi Shu · Manual Cast");
   });
+
+  it("does not duplicate pack labels inside each credit pack card", () => {
+    const enHtml = render("en", true, 1);
+    expect(enHtml.match(/A single Deep Reading/g)?.length).toBe(1);
+    expect(enHtml.match(/Save about 22%/g)?.length).toBe(1);
+    expect(enHtml.match(/Best value for multiple readings/g)?.length).toBe(1);
+
+    const zhHtml = render("zh-Hans", true, 1);
+    expect(zhHtml.match(/单次深度解读/g)?.length).toBe(1);
+    expect(zhHtml.match(/约节省 22%/g)?.length).toBe(1);
+    expect(zhHtml.match(/多次使用更划算/g)?.length).toBe(1);
+  });
 });

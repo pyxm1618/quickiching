@@ -134,9 +134,51 @@ describe("Deep Reading input and evidence contract", () => {
     expect(readingReportSchema.safeParse({ ...candidate, whatToDoNext: [] }).success).toBe(false);
     expect(readingReportSchema.safeParse({ ...candidate, whatMattersMost: Array(4).fill(candidate.whatMattersMost[0]) }).success).toBe(false);
   });
-  it("rejects a question too short to identify one specific concern", () => {
+  it("accepts natural short Chinese questions while rejecting overly short inputs", () => {
+    for (const validZh of ["我该换工作吗？", "今年财运如何？", "能成吗", "能成"]) {
+      expect(
+        deepReadingContextSnapshotSchema.safeParse({ ...snapshot, coreQuestionAtCast: validZh }).success,
+        validZh,
+      ).toBe(true);
+    }
+    expect(deepReadingContextSnapshotSchema.safeParse({ ...snapshot, coreQuestionAtCast: "吗？" }).success).toBe(false);
     expect(deepReadingContextSnapshotSchema.safeParse({ ...snapshot, coreQuestionAtCast: "Should?" }).success).toBe(false);
     expect(deepReadingContextSnapshotSchema.safeParse(snapshot).success).toBe(true);
+  });
+
+  it("accepts concise Chinese reports under the updated schema length thresholds", () => {
+    const conciseZh = {
+      schemaVersion: "deep-reading-v3",
+      readingVariant: "standard",
+      directAnswer: "当前阶段更适合先稳住现有节奏，再结合可核实的外部条件逐步推进，不宜急于做不可逆决定。",
+      whyThisReading: "本卦提示当下资源受限但守正可通，九二动爻显示关键支持正在靠近，需待条件落地再行动。",
+      whatMattersMost: ["确认外部机会是否已有清晰且可兑现的书面承诺。"],
+      whatToDoNext: ["先列出现阶段最核心的两项诉求，再安排一次低风险沟通。"],
+      uncertaintyAndBoundaries: "卦象仅反映当前处境的节奏与张力，无法替代你对实际录用条件、家庭开支与财务储备的客观核实。",
+      interpretiveBasisReferences: [{ evidenceId: "primary.judgment" }],
+      disclaimer: "本解读仅供个人反思参考，不构成确定性预测。",
+    };
+    expect(readingReportSchema.safeParse(conciseZh).success).toBe(true);
+    expect(readingReportSchema.safeParse({ ...conciseZh, directAnswer: "太短了" }).success).toBe(false);
+    expect(readingReportSchema.safeParse({ ...conciseZh, disclaimer: "太短" }).success).toBe(false);
+  });
+
+  it("supports king_wen_use_line evidence without a line position", () => {
+    const withUseLine: DeepReadingKnowledgeBundle = {
+      ...knowledge,
+      evidence: [
+        ...knowledge.evidence,
+        { id: "primary.use_line", source: "king_wen_use_line", hexagramNumber: 1, content: "用九：见群龙无首，吉。" },
+      ],
+    };
+    expect(activeDeepReadingContextSnapshotSchema.safeParse({ ...snapshot, knowledge: withUseLine }).success).toBe(true);
+    const invalidUseLine = {
+      ...knowledge,
+      evidence: [
+        { id: "primary.use_line", source: "king_wen_use_line", hexagramNumber: 1, linePosition: 1, content: "用九：见群龙无首，吉。" },
+      ],
+    };
+    expect(activeDeepReadingContextSnapshotSchema.safeParse({ ...snapshot, knowledge: invalidUseLine }).success).toBe(false);
   });
 
   it("accepts references only when they exist in the cast-scoped knowledge bundle", () => {

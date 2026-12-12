@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 import {
   hmac,
@@ -139,18 +140,30 @@ export class AuthInfrastructureUnavailableError extends Error {
   }
 }
 
+type CachedAuthUserResult =
+  | { ok: true; user: { id: string; email: string } | null }
+  | { ok: false };
+
+const loadCachedAuthUser = cache(async (): Promise<CachedAuthUserResult> => {
+  try {
+    const { headers } = await import("next/headers");
+    const { getAuth } = await import("@/server/auth/server");
+    const session = await getAuth().api.getSession({ headers: await headers() });
+    if (!session?.user) return { ok: true, user: null };
+    return { ok: true, user: { id: session.user.id, email: session.user.email } };
+  } catch {
+    return { ok: false };
+  }
+});
+
 export async function getCurrentUser(options: { allowUnavailable?: boolean } = {}): Promise<{ id: string; email: string } | null> {
   if (isAuthCapabilityEnabled()) {
-    try {
-      const { headers } = await import("next/headers");
-      const { getAuth } = await import("@/server/auth/server");
-      const session = await getAuth().api.getSession({ headers: await headers() });
-      if (!session?.user) return null;
-      return { id: session.user.id, email: session.user.email };
-    } catch {
+    const result = await loadCachedAuthUser();
+    if (!result.ok) {
       if (options.allowUnavailable) return null;
       throw new AuthInfrastructureUnavailableError();
     }
+    return result.user;
   }
   // Public V1 production never falls back to the in-memory identity store.
   // The local branch exists only for legacy dev/test fixtures while Auth is off.
@@ -196,16 +209,28 @@ export async function signOut(): Promise<void> {
   store.delete(SESSION_COOKIE);
 }
 
-export async function resolveSession(headers: Headers): Promise<{ user: { id: string; email: string } } | null> {
-  if (isAuthCapabilityEnabled()) {
-    try {
-      const { getAuth } = await import("@/server/auth/server");
-      const session = await getAuth().api.getSession({ headers });
-      if (!session?.user) return null;
-      return { user: { id: session.user.id, email: session.user.email } };
-    } catch {
-      return null;
-    }
+export async function resolveSessionStrict(
+  headers: Headers,
+): Promise<{ user: { id: string; email: string } } | null> {
+  if (!isAuthCapabilityEnabled()) return null;
+  try {
+    const { getAuth } = await import("@/server/auth/server");
+    const session = await getAuth().api.getSession({ headers });
+    if (!session?.user) return null;
+    return { user: { id: session.user.id, email: session.user.email } };
+  } catch {
+    throw new AuthInfrastructureUnavailableError();
   }
-  return null;
+}
+
+export async function resolveSession(
+  headers: Headers,
+  options: { allowUnavailable?: boolean } = { allowUnavailable: true },
+): Promise<{ user: { id: string; email: string } } | null> {
+  try {
+    return await resolveSessionStrict(headers);
+  } catch (error) {
+    if (options.allowUnavailable !== false) return null;
+    throw error;
+  }
 }

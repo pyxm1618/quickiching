@@ -34,5 +34,10 @@ describe("authentication input boundaries", () => {
 
   it("uses a safe same-origin default when callback is absent", () => {
     expect(validateAuthCallbackURL(undefined, "https://www.quickiching.com")).toBe("/");
+    expect(validateAuthCallbackURL("", "https://www.quickiching.com", "/zh")).toBe("/zh");
+    expect(validateAuthCallbackURL(undefined, "https://www.quickiching.com", "/zh")).toBe("/zh");
+    expect(() => validateAuthCallbackURL(undefined, "https://www.quickiching.com", "//evil.example")).toThrow(
+      "AUTH_CALLBACK_INVALID",
+    );
   });
 });

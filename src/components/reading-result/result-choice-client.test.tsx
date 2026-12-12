@@ -149,4 +149,37 @@ describe("shared post-cast Result Choice", () => {
     expect(ritualCss).not.toContain(".ritual-result-actions");
     expect(ritualCss).not.toContain("@keyframes ritual-card-enter");
   });
+
+  it("explains that Deep Reading needs a locked question instead of funneling signed-out questionless casts to sign-in", () => {
+    const questionless = buildPublicReading({
+      id,
+      method: "three-coin",
+      lineValuesBottomUp: [7, 8, 9, 6, 7, 8],
+      evidence: { kind: "three-coin", steps: coinLines },
+    });
+
+    const zhHtml = renderToStaticMarkup(
+      <ResultChoiceView
+        reading={questionless}
+        locale="zh-Hans"
+        continuation={{
+          intent: "deep",
+          state: "auth-required",
+          signinHref: `/zh/signin?callbackURL=%2Fzh%2Freadings%2Fdeep%3Fsession%3D${id}`,
+          alternateSigninHref: `/zh/signin?callbackURL=%2Fzh%2Freadings%2Fresult%3Fsession%3D${id}`,
+        }}
+      />,
+    );
+    expect(zhHtml).toContain('data-result-choice-deep-needs-question="true"');
+    expect(zhHtml).toContain("深度解读需要起卦时输入核心问题");
+    expect(zhHtml).toContain(`href="/zh/readings/result?session=${id}"`);
+    expect(zhHtml).toContain('href="/zh"');
+    expect(zhHtml).not.toContain("/zh/signin?");
+
+    const enHtml = renderToStaticMarkup(<ResultChoiceView reading={questionless} locale="en" />);
+    expect(enHtml).toContain('data-result-choice-deep-needs-question="true"');
+    expect(enHtml).toContain("Deep Reading requires a core question");
+    expect(enHtml).toContain(`href="/readings/result?session=${id}"`);
+    expect(enHtml).not.toContain(`/readings/deep?session=${id}`);
+  });
 });

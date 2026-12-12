@@ -86,7 +86,6 @@ export function PricingExperience({
                     <h2 className={styles.packTitle}>{packLabel(product.id)}</h2>
                     <p className={styles.price}>{product.total}</p>
                     <p className={styles.perReading}>{product.perReading} · {copy.perDeepReading}</p>
-                    <p className={styles.packLabel}>{packLabel(product.id)}</p>
                     <p className={styles.oneTime}>{copy.oneTimePurchase}</p>
                     <PurchaseButton
                       productKey={product.id}

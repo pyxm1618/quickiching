@@ -28,6 +28,7 @@ export default async function ChineseSignInPage({ searchParams }: { searchParams
     callbackURL = validateAuthCallbackURL(
       firstParam(params.callbackURL),
       process.env.BETTER_AUTH_URL ?? "http://localhost:3000",
+      "/zh",
     );
   } catch {
     callbackURL = "/zh";

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -9,6 +10,7 @@ import {
   ManualHexagramMovingInput,
   ManualHexagramPicker,
   ManualSixLinesInput,
+  shouldCloseHexagramPickerOnOutsideTarget,
 } from "./manual-cast-tool";
 
 describe("Manual Cast formal UI", () => {
@@ -102,5 +104,28 @@ describe("Manual Cast formal UI", () => {
     expect(html).toContain('data-moving-line-position="5" data-moving="true"');
     expect(html).toContain('data-moving-line-position="3" data-moving="true"');
     expect(html).toContain('data-relating-hexagram-number="' + result.relatingHexagramNumber + '"');
+  });
+
+  it("uses lightweight KING_WEN_HEXAGRAMS instead of importing the classical text corpus", () => {
+    const source = readFileSync(new URL("./manual-cast-tool.tsx", import.meta.url), "utf8");
+    expect(source).not.toContain("@/domain/public-reading/classical");
+    expect(source).toContain("KING_WEN_HEXAGRAMS");
+    expect(source).toContain("hexagramByNumber");
+  });
+
+  it("closes the hexagram picker when clicking outside its container", () => {
+    const insideTarget = {} as Node;
+    const outsideTarget = {} as Node;
+    const container = {
+      contains: (node: Node | null) => node === insideTarget,
+    };
+
+    expect(shouldCloseHexagramPickerOnOutsideTarget(container, insideTarget)).toBe(false);
+    expect(shouldCloseHexagramPickerOnOutsideTarget(container, outsideTarget)).toBe(true);
+    expect(shouldCloseHexagramPickerOnOutsideTarget(null, outsideTarget)).toBe(false);
+
+    const source = readFileSync(new URL("./manual-cast-tool.tsx", import.meta.url), "utf8");
+    expect(source).toContain('document.addEventListener("pointerdown", handleOutsidePress)');
+    expect(source).toContain('document.addEventListener("mousedown", handleOutsidePress)');
   });
 });

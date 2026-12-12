@@ -60,4 +60,15 @@ describe("checkout request identity", () => {
     expect(unavailable.message).toBe("暂时无法发起支付，请重试。");
     expect(unavailable.message).not.toMatch(/[a-zA-Z]/);
   });
+
+  it("gives an actionable restart message when HTTP 409 is non-retryable", () => {
+    const en = checkoutFailurePresentation(409, "en", { retryable: false });
+    expect(en.kind).toBe("conflict");
+    expect(en.message).toContain("Click again to start a new checkout");
+
+    const zh = checkoutFailurePresentation(409, "zh-Hans", { retryable: false });
+    expect(zh.kind).toBe("conflict");
+    expect(zh.message).toContain("再次点击");
+    expect(zh.message).not.toMatch(/[a-zA-Z]/);
+  });
 });

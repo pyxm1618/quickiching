@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { TransactionSql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
+import { FatalError } from "workflow";
 import { getPostgresClient } from "@/server/db/client";
 import type { DeterministicFacts } from "@/domain/generation/schemas";
 import { readingReportSchema, validateDeepReadingEvidence, type ActiveDeepReadingContextSnapshot } from "@/domain/generation/deep-reading-contract";
@@ -16,6 +17,84 @@ import { evaluateRisk } from "@/domain/risk/engine";
 
 type Row = Record<string, any>;
 const LEASE_DURATION_MS = 5 * 60 * 1000;
+
+const DETERMINISTIC_FATAL_ERROR_CODES = new Set([
+  "AI_ADAPTER_CONFIGURATION_UNAVAILABLE",
+  "RISK_PROHIBITED",
+  "DEEP_READING_DEADLINE_EXCEEDED",
+  "GENERATION_LEASE_EXPIRED",
+  "DEEP_READING_EVIDENCE_INVALID",
+  "CAST_RESULT_INTEGRITY_INVALID",
+  "CASTING_SESSION_INVALID_OR_DELETED",
+  "CASTING_NOT_READY",
+  "CAST_RESULT_UNAVAILABLE",
+  "GENERATION_JOB_INVALID",
+  "GENERATION_JOB_NOT_ACTIVE",
+  "DEEP_READING_CONTEXT_SNAPSHOT_REQUIRED",
+  "DEEP_READING_SNAPSHOT_INTEGRITY_INVALID",
+  "INPUT_SNAPSHOT_MISMATCH",
+  "CAST_FACT_SNAPSHOT_MISMATCH",
+  "CAST_METHOD_SNAPSHOT_MISMATCH",
+  "KNOWLEDGE_SNAPSHOT_VERSION_MISMATCH",
+  "ENTITLEMENT_RESERVATION_INVALID",
+  "GENERATION_JOB_LEASE_INVALID",
+  "OUTPUT_REVIEW_FAILED",
+  "DETERMINISTIC_FACTS_MISMATCH",
+  "DEEP_READING_CONTEXT_UNAVAILABLE",
+  "DEEP_READING_REVIEW_CONTEXT_UNAVAILABLE",
+]);
+
+function isDeterministicFatalErrorCode(code: string): boolean {
+  return DETERMINISTIC_FATAL_ERROR_CODES.has(code) || code.startsWith("RISK_");
+}
+
+function toStepError(error: unknown): unknown {
+  if (error instanceof FatalError) return error;
+  if (error instanceof Error && isDeterministicFatalErrorCode(error.message)) {
+    return new FatalError(error.message);
+  }
+  return error;
+}
+
+function fatal(code: string): FatalError {
+  return new FatalError(code);
+}
+
+function boolText(value: boolean | undefined): string | null {
+  return value === undefined ? null : String(value);
+}
+
+async function persistOutputReview(
+  db: Sql | TransactionSql,
+  input: {
+    jobId: string;
+    castingId: string;
+    reviewDecision: OutputReviewDecision;
+  },
+): Promise<void> {
+  const passed = reviewDecisionPassed(input.reviewDecision);
+  const persistedStatus = passed ? "pass" : "fail";
+  // Preserve the existing DB schema: context_fidelity_pass now records noInventedUserFacts.
+  await db`
+    insert into generation_output_reviews (
+      id, job_id, casting_id, kind, status, reason_codes,
+      reviewer_model_version, schema_valid, safety_pass, fact_consistency_pass,
+      question_relevance_pass, context_fidelity_pass, evidence_grounding_pass,
+      interpretive_coherence_pass, actionability_pass, uncertainty_pass,
+      language_consistency_pass, created_at
+    ) values (
+      ${randomUUID()}, ${input.jobId}, ${input.castingId}, 'deep_reading',
+      ${persistedStatus}, ${JSON.stringify(input.reviewDecision.reasonCodes ?? [])}::jsonb,
+      'reviewer-v3', ${String(Boolean(input.reviewDecision.schemaValid))},
+      ${String(Boolean(input.reviewDecision.safetyPass))}, ${String(Boolean(input.reviewDecision.factConsistencyPass))},
+      ${boolText(input.reviewDecision.questionRelevancePass)}, ${boolText(input.reviewDecision.noInventedUserFacts)},
+      ${boolText(input.reviewDecision.evidenceGroundingPass)}, ${boolText(input.reviewDecision.interpretiveCoherencePass)},
+      ${boolText(input.reviewDecision.actionabilityPass)}, ${boolText(input.reviewDecision.uncertaintyPass)},
+      ${boolText(input.reviewDecision.languageConsistencyPass)},
+      clock_timestamp()
+    ) on conflict (job_id) do nothing
+  `;
+}
 
 function readingVariant(movingLinePositions: number[]): DeterministicFacts["readingVariant"] {
   if (movingLinePositions.length === 0) return "still_hexagram";
@@ -99,89 +178,126 @@ export async function claimJobLeaseStep(input: {
   jobId: string;
   idempotencyKey: string;
   generationEpoch: number;
+  workflowRunId?: string;
 }): Promise<{ leaseToken: string; providerInput: ProviderInput; inputSnapshotHash: string }> {
   "use step";
   const sql = getPostgresClient();
+  const leaseOwner = input.workflowRunId
+    ? `workflow:${input.workflowRunId}`
+    : `workflow:${input.idempotencyKey}`;
 
-  return sql.begin(async (transaction: TransactionSql) => {
-    const session = await loadLockedSession(transaction, input.castingId);
-    if (session.deleted_at != null || Number(session.generation_epoch) !== input.generationEpoch) {
-      throw new Error("CASTING_SESSION_INVALID_OR_DELETED");
-    }
-    if (session.lifecycle !== "revealed") throw new Error("CASTING_NOT_READY");
-    if (!session.result_hmac) throw new Error("CAST_RESULT_UNAVAILABLE");
+  try {
+    return await sql.begin(async (transaction: TransactionSql) => {
+      const session = await loadLockedSession(transaction, input.castingId);
+      if (session.deleted_at != null || Number(session.generation_epoch) !== input.generationEpoch) {
+        throw fatal("CASTING_SESSION_INVALID_OR_DELETED");
+      }
+      if (session.lifecycle !== "revealed") throw fatal("CASTING_NOT_READY");
+      if (!session.result_hmac) throw fatal("CAST_RESULT_UNAVAILABLE");
 
-    const jobRows = await transaction`
-      select * from generation_jobs
-      where id = ${input.jobId} and casting_id = ${input.castingId}
-      limit 1
-      for update
-    ` as Row[];
-    const job = jobRows[0];
-    if (!job || Number(job.generation_epoch) !== input.generationEpoch) {
-      throw new Error("GENERATION_JOB_INVALID");
-    }
-    if (job.status !== "queued" && job.status !== "running") {
-      throw new Error("GENERATION_JOB_NOT_ACTIVE");
-    }
+      const jobRows = await transaction`
+        select * from generation_jobs
+        where id = ${input.jobId} and casting_id = ${input.castingId}
+        limit 1
+        for update
+      ` as Row[];
+      const job = jobRows[0];
+      if (!job || Number(job.generation_epoch) !== input.generationEpoch) {
+        throw fatal("GENERATION_JOB_INVALID");
+      }
+      if (job.status !== "queued" && job.status !== "running") {
+        throw fatal("GENERATION_JOB_NOT_ACTIVE");
+      }
 
-    const facts = factsFromSession(session);
-    const { snapshot, snapshotHash } = await loadDeepReadingSnapshot(transaction, input.castingId);
-    const storedSnapshotHash = String(job.input_snapshot_hash);
-    if (!storedSnapshotHash || snapshotHash !== storedSnapshotHash) {
-      throw new Error("INPUT_SNAPSHOT_MISMATCH");
-    }
-    if (JSON.stringify(snapshot.facts) !== JSON.stringify(facts)) throw new Error("CAST_FACT_SNAPSHOT_MISMATCH");
-    if (snapshot.castMethod !== session.method || snapshot.methodVersion !== facts.algorithmVersion) {
-      throw new Error("CAST_METHOD_SNAPSHOT_MISMATCH");
-    }
-    if (snapshot.knowledgeVersion !== snapshot.knowledge.version) throw new Error("KNOWLEDGE_SNAPSHOT_VERSION_MISMATCH");
-    if (!verifyResultIntegrity({
-      facts,
-      resultHmac: String(session.result_hmac),
-      resultHmacKeyVersion: String(session.result_hmac_key_version),
-    })) throw new Error("CAST_RESULT_INTEGRITY_INVALID");
-    const risk = evaluateRisk(questionRiskText(snapshot));
-    if (risk.status !== "allowed") throw new Error(`RISK_${risk.status.toUpperCase()}`);
-    if (Date.parse(String(job.timeout_at)) <= Date.now()) throw new Error("DEEP_READING_DEADLINE_EXCEEDED");
+      const facts = factsFromSession(session);
+      const { snapshot, snapshotHash } = await loadDeepReadingSnapshot(transaction, input.castingId);
+      const storedSnapshotHash = String(job.input_snapshot_hash);
+      if (!storedSnapshotHash || snapshotHash !== storedSnapshotHash) {
+        throw fatal("INPUT_SNAPSHOT_MISMATCH");
+      }
+      if (JSON.stringify(snapshot.facts) !== JSON.stringify(facts)) throw fatal("CAST_FACT_SNAPSHOT_MISMATCH");
+      if (snapshot.castMethod !== session.method || snapshot.methodVersion !== facts.algorithmVersion) {
+        throw fatal("CAST_METHOD_SNAPSHOT_MISMATCH");
+      }
+      if (snapshot.knowledgeVersion !== snapshot.knowledge.version) throw fatal("KNOWLEDGE_SNAPSHOT_VERSION_MISMATCH");
+      if (!verifyResultIntegrity({
+        facts,
+        resultHmac: String(session.result_hmac),
+        resultHmacKeyVersion: String(session.result_hmac_key_version),
+      })) throw fatal("CAST_RESULT_INTEGRITY_INVALID");
+      const risk = evaluateRisk(questionRiskText(snapshot));
+      if (risk.status !== "allowed") throw fatal(`RISK_${risk.status.toUpperCase()}`);
+      if (Date.parse(String(job.timeout_at)) <= Date.now()) throw fatal("DEEP_READING_DEADLINE_EXCEEDED");
 
-    const leaseToken = randomUUID();
-    const claimedRows = await transaction`
-      update generation_jobs
-      set status = 'running', lease_owner = 'workflow_worker', lease_token = ${leaseToken},
-          lease_expires_at = clock_timestamp() + (${LEASE_DURATION_MS} * interval '1 millisecond'),
-          attempt_count = attempt_count + 1, updated_at = clock_timestamp()
-      where id = ${input.jobId} and casting_id = ${input.castingId}
-        and generation_epoch = ${input.generationEpoch}
-        and (
-          status = 'queued'
-          or (status = 'running' and lease_expires_at is not null and lease_expires_at <= clock_timestamp())
-        )
-      returning attempt_count
-    ` as Row[];
-    if (!claimedRows[0]) throw new Error("GENERATION_JOB_LEASE_ACTIVE");
-    const attemptCount = Number(claimedRows[0].attempt_count);
-
-    await transaction`
-      update workflow_runs
-      set status = 'running', attempt_count = greatest(attempt_count, ${attemptCount}),
-          error_code = null, updated_at = clock_timestamp()
-      where idempotency_key = ${input.idempotencyKey}
-    `;
-
-    return {
-      leaseToken,
-      providerInput: {
+      const providerInput: ProviderInput = {
         castingId: input.castingId,
         question: snapshot.coreQuestionAtCast,
         facts,
         locale: snapshot.locale,
         knowledge: snapshot.knowledge,
         deadlineAt: new Date(job.timeout_at).toISOString(),
-      },
-      inputSnapshotHash: storedSnapshotHash,
-    };
-  });
+      };
+
+      const ownedActiveLease = job.status === "running"
+        && String(job.lease_owner ?? "") === leaseOwner
+        && typeof job.lease_token === "string"
+        && job.lease_token.length > 0
+        && job.lease_expires_at != null
+        && Date.parse(String(job.lease_expires_at)) > Date.now();
+
+      if (ownedActiveLease) {
+        const existingLeaseToken = String(job.lease_token);
+        await transaction`
+          update generation_jobs
+          set lease_expires_at = clock_timestamp() + (${LEASE_DURATION_MS} * interval '1 millisecond'),
+              updated_at = clock_timestamp()
+          where id = ${input.jobId} and lease_token = ${existingLeaseToken} and status = 'running'
+        `;
+        await transaction`
+          update workflow_runs
+          set status = 'running', error_code = null, updated_at = clock_timestamp()
+          where idempotency_key = ${input.idempotencyKey}
+        `;
+        return {
+          leaseToken: existingLeaseToken,
+          providerInput,
+          inputSnapshotHash: storedSnapshotHash,
+        };
+      }
+
+      const leaseToken = randomUUID();
+      const claimedRows = await transaction`
+        update generation_jobs
+        set status = 'running', lease_owner = ${leaseOwner}, lease_token = ${leaseToken},
+            lease_expires_at = clock_timestamp() + (${LEASE_DURATION_MS} * interval '1 millisecond'),
+            attempt_count = attempt_count + 1, updated_at = clock_timestamp()
+        where id = ${input.jobId} and casting_id = ${input.castingId}
+          and generation_epoch = ${input.generationEpoch}
+          and (
+            status = 'queued'
+            or (status = 'running' and lease_expires_at is not null and lease_expires_at <= clock_timestamp())
+          )
+        returning attempt_count
+      ` as Row[];
+      if (!claimedRows[0]) throw new Error("GENERATION_JOB_LEASE_ACTIVE");
+      const attemptCount = Number(claimedRows[0].attempt_count);
+
+      await transaction`
+        update workflow_runs
+        set status = 'running', attempt_count = greatest(attempt_count, ${attemptCount}),
+            error_code = null, updated_at = clock_timestamp()
+        where idempotency_key = ${input.idempotencyKey}
+      `;
+
+      return {
+        leaseToken,
+        providerInput,
+        inputSnapshotHash: storedSnapshotHash,
+      };
+    });
+  } catch (error) {
+    throw toStepError(error);
+  }
 }
 
 export async function generateDeepReadingStep(input: {
@@ -196,28 +312,28 @@ export async function generateDeepReadingStep(input: {
     from generation_jobs
     where id = ${input.jobId} and lease_token = ${input.leaseToken} and status = 'running'
   ` as Row[];
-  if (!leaseRows[0]?.active) throw new Error("GENERATION_LEASE_EXPIRED");
+  if (!leaseRows[0]?.active) throw fatal("GENERATION_LEASE_EXPIRED");
 
   try {
     const provider = await createAiSdkDeepReadingProvider();
     const generated = await provider.generateReading(input.providerInput, new AbortController().signal);
     const report = readingReportSchema.parse(generated.output);
     const knowledge = input.providerInput.knowledge;
-    if (!knowledge) throw new Error("DEEP_READING_CONTEXT_UNAVAILABLE");
+    if (!knowledge) throw fatal("DEEP_READING_CONTEXT_UNAVAILABLE");
     const evidence = validateDeepReadingEvidence(report, knowledge, {
       primaryHexagramNumber: input.providerInput.facts.primaryHexagramNumber,
       relatingHexagramNumber: input.providerInput.facts.relatingHexagramNumber,
       movingLinePositions: input.providerInput.facts.movingLinePositions,
       readingVariant: input.providerInput.facts.readingVariant,
     });
-    if (!evidence.valid) throw new Error("DEEP_READING_EVIDENCE_INVALID");
+    if (!evidence.valid) throw fatal("DEEP_READING_EVIDENCE_INVALID");
     if (JSON.stringify(generated.deterministicFacts) !== JSON.stringify(input.providerInput.facts)) {
-      throw new Error("DETERMINISTIC_FACTS_MISMATCH");
+      throw fatal("DETERMINISTIC_FACTS_MISMATCH");
     }
     return { ...generated, output: report };
   } catch (error) {
     console.error("[DEEP_READING_STEP_GENERATE_ERROR]", error);
-    throw error;
+    throw toStepError(error);
   }
 }
 
@@ -234,11 +350,11 @@ export async function reviewDeepReadingStep(input: {
     from generation_jobs
     where id = ${input.jobId} and lease_token = ${input.leaseToken} and status = 'running'
   ` as Row[];
-  if (!leaseRows[0]?.active) throw new Error("GENERATION_LEASE_EXPIRED");
+  if (!leaseRows[0]?.active) throw fatal("GENERATION_LEASE_EXPIRED");
 
   try {
     const reviewer = await createAiSdkOutputReviewer();
-    return await reviewer.review(
+    const decision = await reviewer.review(
       {
         kind: "deep_reading",
         output: input.output,
@@ -250,9 +366,17 @@ export async function reviewDeepReadingStep(input: {
       },
       new AbortController().signal,
     );
+    if (!reviewDecisionPassed(decision)) {
+      await persistOutputReview(sql, {
+        jobId: input.jobId,
+        castingId: input.providerInput.castingId,
+        reviewDecision: decision,
+      });
+    }
+    return decision;
   } catch (error) {
     console.error("[DEEP_READING_STEP_REVIEW_ERROR]", error);
-    throw error;
+    throw toStepError(error);
   }
 }
 
@@ -269,183 +393,184 @@ export async function finalizeDeepReadingStep(input: {
 }): Promise<{ success: boolean }> {
   "use step";
   const sql = getPostgresClient();
-  if (!reviewDecisionPassed(input.reviewDecision)) throw new Error("OUTPUT_REVIEW_FAILED");
+  if (!reviewDecisionPassed(input.reviewDecision)) throw fatal("OUTPUT_REVIEW_FAILED");
 
-  return sql.begin(async (transaction: TransactionSql) => {
-    const session = await loadLockedSession(transaction, input.castingId);
-    if (session.deleted_at != null || Number(session.generation_epoch) !== input.generationEpoch) {
-      throw new Error("CASTING_SESSION_INVALID_OR_DELETED");
-    }
-    if (session.lifecycle !== "revealed") throw new Error("CASTING_NOT_READY");
-    if (session.risk_status !== "allowed") throw new Error("RISK_PROHIBITED");
-    const facts = factsFromSession(session);
-    const { snapshot, snapshotHash } = await loadDeepReadingSnapshot(transaction, input.castingId);
-    if (
-      JSON.stringify(snapshot.facts) !== JSON.stringify(facts)
-      || snapshot.castMethod !== session.method
-      || snapshot.methodVersion !== facts.algorithmVersion
-    ) {
-      throw new Error("CAST_FACT_SNAPSHOT_MISMATCH");
-    }
-    if (snapshot.knowledgeVersion !== snapshot.knowledge.version) throw new Error("KNOWLEDGE_SNAPSHOT_VERSION_MISMATCH");
-    if (evaluateRisk(questionRiskText(snapshot)).status !== "allowed") {
-      throw new Error("RISK_PROHIBITED");
-    }
+  try {
+    return await sql.begin(async (transaction: TransactionSql) => {
+      const session = await loadLockedSession(transaction, input.castingId);
+      if (session.deleted_at != null || Number(session.generation_epoch) !== input.generationEpoch) {
+        throw fatal("CASTING_SESSION_INVALID_OR_DELETED");
+      }
+      if (session.lifecycle !== "revealed") throw fatal("CASTING_NOT_READY");
+      if (session.risk_status !== "allowed") throw fatal("RISK_PROHIBITED");
+      const facts = factsFromSession(session);
+      const { snapshot, snapshotHash } = await loadDeepReadingSnapshot(transaction, input.castingId);
+      if (
+        JSON.stringify(snapshot.facts) !== JSON.stringify(facts)
+        || snapshot.castMethod !== session.method
+        || snapshot.methodVersion !== facts.algorithmVersion
+      ) {
+        throw fatal("CAST_FACT_SNAPSHOT_MISMATCH");
+      }
+      if (snapshot.knowledgeVersion !== snapshot.knowledge.version) throw fatal("KNOWLEDGE_SNAPSHOT_VERSION_MISMATCH");
+      if (evaluateRisk(questionRiskText(snapshot)).status !== "allowed") {
+        throw fatal("RISK_PROHIBITED");
+      }
 
-    const jobRows = await transaction`
-      select * from generation_jobs
-      where id = ${input.jobId} and casting_id = ${input.castingId}
-        and status = 'running' and lease_token = ${input.leaseToken}
-        and lease_expires_at > clock_timestamp()
-        and timeout_at > clock_timestamp()
-      limit 1
-      for update
-    ` as Row[];
-    const job = jobRows[0];
-    if (!job || Number(job.generation_epoch) !== input.generationEpoch) {
-      throw new Error("GENERATION_JOB_LEASE_INVALID");
-    }
-    const storedSnapshotHash = String(job.input_snapshot_hash);
-    if (
-      !storedSnapshotHash
-      || input.inputSnapshotHash !== storedSnapshotHash
-      || snapshotHash !== storedSnapshotHash
-    ) {
-      throw new Error("INPUT_SNAPSHOT_MISMATCH");
-    }
+      const jobRows = await transaction`
+        select * from generation_jobs
+        where id = ${input.jobId} and casting_id = ${input.castingId}
+          and status = 'running' and lease_token = ${input.leaseToken}
+          and lease_expires_at > clock_timestamp()
+          and timeout_at > clock_timestamp()
+        limit 1
+        for update
+      ` as Row[];
+      const job = jobRows[0];
+      if (!job || Number(job.generation_epoch) !== input.generationEpoch) {
+        throw fatal("GENERATION_JOB_LEASE_INVALID");
+      }
+      const storedSnapshotHash = String(job.input_snapshot_hash);
+      if (
+        !storedSnapshotHash
+        || input.inputSnapshotHash !== storedSnapshotHash
+        || snapshotHash !== storedSnapshotHash
+      ) {
+        throw fatal("INPUT_SNAPSHOT_MISMATCH");
+      }
 
-    if (!session.result_hmac || !session.result_hmac_key_version) {
-      throw new Error("CAST_RESULT_UNAVAILABLE");
-    }
-    if (!verifyResultIntegrity({
-      facts,
-      resultHmac: String(session.result_hmac),
-      resultHmacKeyVersion: String(session.result_hmac_key_version),
-    })) {
-      throw new Error("CAST_RESULT_INTEGRITY_INVALID");
-    }
+      if (!session.result_hmac || !session.result_hmac_key_version) {
+        throw fatal("CAST_RESULT_UNAVAILABLE");
+      }
+      if (!verifyResultIntegrity({
+        facts,
+        resultHmac: String(session.result_hmac),
+        resultHmacKeyVersion: String(session.result_hmac_key_version),
+      })) {
+        throw fatal("CAST_RESULT_INTEGRITY_INVALID");
+      }
 
-    const resRows = await transaction`
-      select * from entitlement_reservations
-      where id = ${input.reservationId} and casting_id = ${input.castingId}
-        and job_id = ${input.jobId} and status = 'reserved'
-      limit 1
-      for update
-    ` as Row[];
-    const reservation = resRows[0];
-    if (!reservation || String(reservation.user_id) !== String(session.user_id)) {
-      throw new Error("ENTITLEMENT_RESERVATION_INVALID");
-    }
+      const resRows = await transaction`
+        select * from entitlement_reservations
+        where id = ${input.reservationId} and casting_id = ${input.castingId}
+          and job_id = ${input.jobId} and status = 'reserved'
+        limit 1
+        for update
+      ` as Row[];
+      const reservation = resRows[0];
+      if (!reservation || String(reservation.user_id) !== String(session.user_id)) {
+        throw fatal("ENTITLEMENT_RESERVATION_INVALID");
+      }
 
-    if (JSON.stringify(input.generationResult.deterministicFacts) !== JSON.stringify(facts)) {
-      throw new Error("DETERMINISTIC_FACTS_MISMATCH");
-    }
-    const output = readingReportSchema.parse(input.generationResult.output);
-    const evidence = validateDeepReadingEvidence(output, snapshot.knowledge, {
-      primaryHexagramNumber: facts.primaryHexagramNumber,
-      relatingHexagramNumber: facts.relatingHexagramNumber,
-      movingLinePositions: facts.movingLinePositions,
-      readingVariant: facts.readingVariant,
+      if (JSON.stringify(input.generationResult.deterministicFacts) !== JSON.stringify(facts)) {
+        throw fatal("DETERMINISTIC_FACTS_MISMATCH");
+      }
+      const output = readingReportSchema.parse(input.generationResult.output);
+      const evidence = validateDeepReadingEvidence(output, snapshot.knowledge, {
+        primaryHexagramNumber: facts.primaryHexagramNumber,
+        relatingHexagramNumber: facts.relatingHexagramNumber,
+        movingLinePositions: facts.movingLinePositions,
+        readingVariant: facts.readingVariant,
+      });
+      if (!evidence.valid) throw fatal("DEEP_READING_EVIDENCE_INVALID");
+      const config = getServerConfig();
+      const model = input.generationResult.model ?? config.aiModelDeepReading ?? "unknown";
+      const providerRequestId = input.generationResult.requestId ?? null;
+      const tokenUsageJson = input.generationResult.tokenUsage
+        ? JSON.stringify(input.generationResult.tokenUsage)
+        : null;
+      const costMetadataJson = input.generationResult.costMetadata
+        ? JSON.stringify(input.generationResult.costMetadata)
+        : null;
+      const schemaVersion = "deep-reading-v3";
+      const promptVersion = "deep-reading-v3";
+      const provider = "vercel-ai-gateway";
+      const integrity = calculateDeepReadingResultIntegrity({
+        castingId: input.castingId,
+        jobId: input.jobId,
+        reservationId: input.reservationId,
+        output,
+        facts,
+        schemaVersion,
+        promptVersion,
+        provider,
+        model,
+      });
+
+      await persistOutputReview(transaction, {
+        jobId: input.jobId,
+        castingId: input.castingId,
+        reviewDecision: input.reviewDecision,
+      });
+
+      await transaction`
+        insert into deep_reading_results (
+          casting_id, job_id, reservation_id, output, schema_version, prompt_version,
+          provider, model, integrity_hash, integrity_key_version, persisted_at
+        ) values (
+          ${input.castingId}, ${input.jobId}, ${input.reservationId},
+          ${JSON.stringify(output)}::jsonb, ${schemaVersion}, ${promptVersion},
+          ${provider}, ${model}, ${integrity.hmac}, ${integrity.version}, clock_timestamp()
+        )
+      `;
+
+      await transaction`
+        update entitlement_reservations
+        set status = 'consumed', lease_token = null, lease_expires_at = null, updated_at = clock_timestamp()
+        where id = ${input.reservationId}
+      `;
+      await transaction`
+        update entitlement_batches
+        set quantity_reserved = greatest(0, quantity_reserved - 1),
+            quantity_consumed = quantity_consumed + 1, updated_at = clock_timestamp()
+        where id = ${String(reservation.batch_id)}
+      `;
+      await transaction`
+        insert into entitlement_ledger (
+          id, batch_id, order_id, action, quantity, business_key, created_at
+        )
+        select ${randomUUID()}, ${String(reservation.batch_id)}, b.order_id, 'consume', 1,
+               ${`consume:${input.jobId}`}, clock_timestamp()
+        from entitlement_batches b
+        where b.id = ${String(reservation.batch_id)}
+        on conflict (business_key) do nothing
+      `;
+
+      await transaction`
+        update generation_jobs
+        set status = 'completed', completed_at = clock_timestamp(),
+            model_identifier = ${model},
+            provider_request_identifier = ${providerRequestId},
+            token_usage = ${tokenUsageJson}::jsonb,
+            cost_metadata = ${costMetadataJson}::jsonb,
+            lease_token = null, lease_expires_at = null, updated_at = clock_timestamp()
+        where id = ${input.jobId}
+      `;
+      await transaction`
+        update workflow_runs
+        set status = 'completed', updated_at = clock_timestamp()
+        where idempotency_key = ${input.idempotencyKey}
+      `;
+      await transaction`
+        insert into audit_events (
+          id, category, action, entity_type, entity_id, user_id, payload, created_at
+        ) values (
+          ${randomUUID()}, 'generation', 'deep_reading_completed', 'job', ${input.jobId},
+          ${String(session.user_id)}, ${JSON.stringify({
+            castingId: input.castingId,
+            reservationId: input.reservationId,
+            model,
+            providerRequestId,
+            integrityKeyVersion: integrity.version,
+          })}::jsonb, clock_timestamp()
+        )
+      `;
+
+      return { success: true };
     });
-    if (!evidence.valid) throw new Error("DEEP_READING_EVIDENCE_INVALID");
-    const config = getServerConfig();
-    const model = config.aiModelDeepReading ?? "gemini-2.5-pro";
-    const schemaVersion = "deep-reading-v3";
-    const promptVersion = "deep-reading-v3";
-    const provider = "vercel-ai-gateway";
-    const integrity = calculateDeepReadingResultIntegrity({
-      castingId: input.castingId,
-      jobId: input.jobId,
-      reservationId: input.reservationId,
-      output,
-      facts,
-      schemaVersion,
-      promptVersion,
-      provider,
-      model,
-    });
-
-    // Preserve the existing DB schema: context_fidelity_pass now records noInventedUserFacts.
-    await transaction`
-      insert into generation_output_reviews (
-        id, job_id, casting_id, kind, status, reason_codes,
-        reviewer_model_version, schema_valid, safety_pass, fact_consistency_pass,
-        question_relevance_pass, context_fidelity_pass, evidence_grounding_pass,
-        interpretive_coherence_pass, actionability_pass, uncertainty_pass,
-        language_consistency_pass, created_at
-      ) values (
-        ${randomUUID()}, ${input.jobId}, ${input.castingId}, 'deep_reading',
-        ${input.reviewDecision.status}, ${JSON.stringify(input.reviewDecision.reasonCodes)}::jsonb,
-        'reviewer-v3', ${String(input.reviewDecision.schemaValid)},
-        ${String(input.reviewDecision.safetyPass)}, ${String(input.reviewDecision.factConsistencyPass)},
-        ${String(input.reviewDecision.questionRelevancePass)}, ${String(input.reviewDecision.noInventedUserFacts)},
-        ${String(input.reviewDecision.evidenceGroundingPass)}, ${String(input.reviewDecision.interpretiveCoherencePass)},
-        ${String(input.reviewDecision.actionabilityPass)}, ${String(input.reviewDecision.uncertaintyPass)},
-        ${String(input.reviewDecision.languageConsistencyPass)},
-        clock_timestamp()
-      ) on conflict (job_id) do nothing
-    `;
-
-    await transaction`
-      insert into deep_reading_results (
-        casting_id, job_id, reservation_id, output, schema_version, prompt_version,
-        provider, model, integrity_hash, integrity_key_version, persisted_at
-      ) values (
-        ${input.castingId}, ${input.jobId}, ${input.reservationId},
-        ${JSON.stringify(output)}::jsonb, ${schemaVersion}, ${promptVersion},
-        ${provider}, ${model}, ${integrity.hmac}, ${integrity.version}, clock_timestamp()
-      )
-    `;
-
-    await transaction`
-      update entitlement_reservations
-      set status = 'consumed', lease_token = null, lease_expires_at = null, updated_at = clock_timestamp()
-      where id = ${input.reservationId}
-    `;
-    await transaction`
-      update entitlement_batches
-      set quantity_reserved = greatest(0, quantity_reserved - 1),
-          quantity_consumed = quantity_consumed + 1, updated_at = clock_timestamp()
-      where id = ${String(reservation.batch_id)}
-    `;
-    await transaction`
-      insert into entitlement_ledger (
-        id, batch_id, order_id, action, quantity, business_key, created_at
-      )
-      select ${randomUUID()}, ${String(reservation.batch_id)}, b.order_id, 'consume', 1,
-             ${`consume:${input.jobId}`}, clock_timestamp()
-      from entitlement_batches b
-      where b.id = ${String(reservation.batch_id)}
-      on conflict (business_key) do nothing
-    `;
-
-    await transaction`
-      update generation_jobs
-      set status = 'completed', completed_at = clock_timestamp(),
-          lease_token = null, lease_expires_at = null, updated_at = clock_timestamp()
-      where id = ${input.jobId}
-    `;
-    await transaction`
-      update workflow_runs
-      set status = 'completed', updated_at = clock_timestamp()
-      where idempotency_key = ${input.idempotencyKey}
-    `;
-    await transaction`
-      insert into audit_events (
-        id, category, action, entity_type, entity_id, user_id, payload, created_at
-      ) values (
-        ${randomUUID()}, 'generation', 'deep_reading_completed', 'job', ${input.jobId},
-        ${String(session.user_id)}, ${JSON.stringify({
-          castingId: input.castingId,
-          reservationId: input.reservationId,
-          model,
-          integrityKeyVersion: integrity.version,
-        })}::jsonb, clock_timestamp()
-      )
-    `;
-
-    return { success: true };
-  });
+  } catch (error) {
+    throw toStepError(error);
+  }
 }
 
 export async function handleWorkflowFailureStep(input: {

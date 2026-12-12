@@ -133,6 +133,18 @@ function readingFromCast(
   });
 }
 
+export function saveMeiHuaFreshQuestionSession(input: {
+  storageKey: string;
+  question: string;
+  hasUnresumedPartial: boolean;
+}): boolean {
+  if (input.hasUnresumedPartial) {
+    clearLiveFlowRegistration();
+    clearPublicReadingSession(input.storageKey);
+  }
+  return patchPublicReadingSession(input.storageKey, { started: true, question: input.question });
+}
+
 export function MeiHuaNumberFlow({ locale = "en" }: { locale?: "en" | "zh-Hans" }) {
   const router = useRouter();
   const zh = locale === "zh-Hans";
@@ -240,9 +252,18 @@ export function MeiHuaNumberFlow({ locale = "en" }: { locale?: "en" | "zh-Hans" 
         setError(t("Enter one core question before continuing.", "请先输入一个核心问题。"));
         return;
       }
-      if (!patchPublicReadingSession(STORAGE_KEY, { started: true, question: normalized })) {
+      const hasUnresumedPartial = resumeState.kind === "partial" && !resumed;
+      if (!saveMeiHuaFreshQuestionSession({
+        storageKey: STORAGE_KEY,
+        question: normalized,
+        hasUnresumedPartial,
+      })) {
         setError(t("This question could not be saved.", "无法保存这个问题。"));
         return;
+      }
+      if (hasUnresumedPartial) {
+        setSessionId(null);
+        setResumeState(NO_READING_RESUME);
       }
       setQuestion(normalized);
       setQuestionDraft(normalized);

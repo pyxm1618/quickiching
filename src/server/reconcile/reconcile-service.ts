@@ -18,7 +18,7 @@ export interface ReconcileService {
 }
 
 type PaymentRecoveryRunner = {
-  run(options?: { limit?: number }): Promise<{ settled: number }>;
+  run(options?: { limit?: number; deadlineAt?: number }): Promise<{ settled: number }>;
 };
 
 type RefundReconciliationRunner = {
@@ -38,6 +38,10 @@ export function createReconcileService(dependencies: {
       const startTime = Date.now();
       const budgetMs = options.budgetMs ?? 10_000;
       const deadlineAt = startTime + budgetMs;
+      // Reserve a slice of budget for fast local DB cleanup (steps 4–7) so serial
+      // external Waffo provider queries (steps 2–3) cannot starve local recovery.
+      const localReserveMs = Math.min(2_000, Math.floor(budgetMs * 0.2));
+      const remoteDeadlineAt = startTime + Math.max(0, budgetMs - localReserveMs);
 
       let outboxProcessed = 0;
       let paymentsRecovered = 0;
@@ -48,6 +52,7 @@ export function createReconcileService(dependencies: {
       let workflowRunsRecovered = 0;
 
       const isBudgetExhausted = () => Date.now() >= deadlineAt;
+      const isRemoteBudgetExhausted = () => Date.now() >= remoteDeadlineAt;
 
       // 1. Dispatch pending / failed webhook outbox records.
       if (!isBudgetExhausted()) {
@@ -62,15 +67,19 @@ export function createReconcileService(dependencies: {
       // 2. Recover a missed one-time payment webhook by authenticated provider READ.
       // This must run before expired checkout cleanup so a real succeeded payment
       // can become paid/granted instead of being prematurely frozen for review.
-      if (!isBudgetExhausted() && paymentRecovery) {
-        const paymentSummary = await paymentRecovery.run({ limit: 5 });
+      if (!isRemoteBudgetExhausted() && paymentRecovery) {
+        const paymentSummary = await paymentRecovery.run({ limit: 5, deadlineAt: remoteDeadlineAt });
         paymentsRecovered = paymentSummary.settled;
       }
 
       // 3. Reconcile durable refund intents by authenticated provider READ only.
-      if (!isBudgetExhausted() && refundReconciliation) {
-        const refundSummary = await refundReconciliation.run({ limit: 5 });
-        refundsReconciled = refundSummary.claimed;
+      if (!isRemoteBudgetExhausted() && refundReconciliation) {
+        const remainingRemoteMs = remoteDeadlineAt - Date.now();
+        if (remainingRemoteMs > 0) {
+          const refundLimit = Math.max(1, Math.min(5, Math.floor(remainingRemoteMs / 1_500)));
+          const refundSummary = await refundReconciliation.run({ limit: refundLimit });
+          refundsReconciled = refundSummary.claimed;
+        }
       }
 
       // 4. Reconcile expired checkout initializations & expired checkout URLs.
@@ -130,10 +139,17 @@ export function createReconcileService(dependencies: {
       if (!isBudgetExhausted()) {
         reservationsReleased = await sql.begin(async (transaction) => {
           const strandedRows = await transaction`
-            select r.id as res_id, r.batch_id, r.user_id, r.casting_id, r.job_id
+            select r.id as res_id, r.batch_id, r.user_id, r.casting_id, r.job_id,
+              j.status as job_status
             from entitlement_reservations r
             left join generation_jobs j on j.id = r.job_id
             where r.status = 'reserved'
+              and not (
+                j.status = 'running'
+                and j.lease_expires_at is not null
+                and j.lease_expires_at > clock_timestamp()
+              )
+              and coalesce(j.status::text, '') <> 'succeeded'
               and (
                 j.status in ('failed', 'timed_out', 'dead_letter')
                 or (r.lease_expires_at is not null and r.lease_expires_at <= clock_timestamp())
@@ -147,11 +163,42 @@ export function createReconcileService(dependencies: {
             user_id: string;
             casting_id: string;
             job_id: string | null;
+            job_status: string | null;
           }>;
 
           let releasedCount = 0;
           for (const row of strandedRows) {
             if (isBudgetExhausted()) break;
+            if (row.job_id && (row.job_status === "queued" || row.job_status === "running")) {
+              const lockedJobs = await transaction`
+                select status, lease_expires_at
+                from generation_jobs
+                where id = ${row.job_id}
+                limit 1
+                for update
+              ` as Array<{ status: string; lease_expires_at: Date | string | null }>;
+              const job = lockedJobs[0];
+              if (job) {
+                const leaseActive = job.status === "running"
+                  && job.lease_expires_at !== null
+                  && new Date(job.lease_expires_at).getTime() > Date.now();
+                if (leaseActive || job.status === "succeeded") {
+                  continue;
+                }
+                if (job.status === "queued" || job.status === "running") {
+                  await transaction`
+                    update generation_jobs
+                    set status = 'timed_out',
+                        lease_token = null,
+                        lease_expires_at = null,
+                        structured_error_code = 'RESERVATION_LEASE_EXPIRED',
+                        updated_at = clock_timestamp()
+                    where id = ${row.job_id}
+                      and status in ('queued', 'running')
+                  `;
+                }
+              }
+            }
             await transaction`
               update entitlement_reservations
               set status = 'released', lease_token = null, lease_expires_at = null,

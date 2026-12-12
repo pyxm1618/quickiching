@@ -153,6 +153,7 @@ export const COMMERCIAL_CAPABILITY_DEPENDENCY_MATRIX: CommercialCapabilityDefini
       { name: "BETTER_AUTH_SECRET", format: "secret" },
       { name: "AI_MODEL_DEEP_READING", format: "nonBlank" },
       { name: "AI_MAX_OUTPUT_TOKENS", format: "positiveInteger" },
+      { name: "AI_MAX_REVIEW_OUTPUT_TOKENS", format: "positiveInteger" },
       ...keyRequirements,
     ],
   },

@@ -13,7 +13,10 @@ import {
   Target,
 } from "lucide-react";
 import React, { type ReactNode } from "react";
-import type { AiDeepReadingViewModel } from "@/domain/generation/deep-reading-view-model";
+import {
+  formatEvidenceReferences,
+  type AiDeepReadingViewModel,
+} from "@/domain/generation/deep-reading-view-model";
 import styles from "./ai-deep-reading-result.module.css";
 import { GildedTitle } from "@/components/typography/gilded-title";
 
@@ -47,6 +50,8 @@ const copy = {
     observeSignals: "More suitable to keep observing if:",
     next: "What You Should Do Now",
     nextSub: "A clear and practical next step for you.",
+    basisTitle: "I Ching Interpretive Basis",
+    basisSub: "Classical hexagram and line evidence referenced in this reading.",
     cta: "View the Full Hexagram Interpretation",
     ctaSub: "Understand this reading from the I Ching perspective (hexagrams, changing lines, and their meanings).",
     free: "View Free Reading",
@@ -68,6 +73,8 @@ const copy = {
     observeSignals: "更适合继续观察的信号：",
     next: "你现在应该做什么",
     nextSub: "为你整理清晰、实际的下一步。",
+    basisTitle: "易经解读依据",
+    basisSub: "本次深度解读所引用的本卦、动爻与之卦依据。",
     cta: "查看完整卦象解读",
     ctaSub: "从《易经》角度理解本次卦象（本卦、动爻及其含义）。",
     free: "查看免费解卦",
@@ -178,6 +185,11 @@ export function AiDeepReadingResult({
   freeHref: string;
 }) {
   const t = copy[locale];
+  const evidenceItems = model.evidenceReferences && model.evidenceReferences.length > 0
+    ? model.evidenceReferences
+    : model.evidenceIds && model.evidenceIds.length > 0
+      ? formatEvidenceReferences(model.evidenceIds.map((evidenceId) => ({ evidenceId })))
+      : [];
 
   return (
     <DeepReadingFrame question={question} createdAt={createdAt} locale={locale}>
@@ -192,7 +204,7 @@ export function AiDeepReadingResult({
 
         <div className={styles.sectionStack}>
           <SectionCard
-            art="/ai-deep-reading/reason-lantern-landscape.png"
+            art="/ai-deep-reading/runtime/reason-lantern-landscape.webp"
             icon={<Target aria-hidden="true" />}
             title={t.why}
             subtitle={t.whySub}
@@ -202,7 +214,7 @@ export function AiDeepReadingResult({
           </SectionCard>
 
           <SectionCard
-            art="/ai-deep-reading/change-river-landscape.png"
+            art="/ai-deep-reading/runtime/change-river-landscape.webp"
             icon={<BarChart3 aria-hidden="true" />}
             title={t.change}
             subtitle={t.changeSub}
@@ -212,32 +224,36 @@ export function AiDeepReadingResult({
           </SectionCard>
 
           <SectionCard
-            art="/ai-deep-reading/timing-plum-landscape.png"
+            art="/ai-deep-reading/runtime/timing-plum-landscape.webp"
             icon={<CalendarDays aria-hidden="true" />}
             title={t.timing}
             subtitle={t.timingSub}
             section="timing"
           >
-            <div className={styles.signalBlock}>
-              <h3 className={styles.signalHeadingGood}>
-                <Check aria-hidden="true" /> {t.actionSignals}
-              </h3>
-              <ul className={styles.signalListGood}>
-                {model.actionSignals.map((item, index) => (
-                  <li key={index}><Check aria-hidden="true" /><span>{item}</span></li>
-                ))}
-              </ul>
-            </div>
-            <div className={styles.signalBlock}>
-              <h3 className={styles.signalHeadingObserve}>
-                <Hourglass aria-hidden="true" /> {t.observeSignals}
-              </h3>
-              <BulletList items={model.observeSignals} />
-            </div>
+            {model.actionSignals.length > 0 ? (
+              <div className={styles.signalBlock}>
+                <h3 className={styles.signalHeadingGood}>
+                  <Check aria-hidden="true" /> {t.actionSignals}
+                </h3>
+                <ul className={styles.signalListGood}>
+                  {model.actionSignals.map((item, index) => (
+                    <li key={index}><Check aria-hidden="true" /><span>{item}</span></li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {model.observeSignals.length > 0 ? (
+              <div className={styles.signalBlock}>
+                <h3 className={styles.signalHeadingObserve}>
+                  <Hourglass aria-hidden="true" /> {t.observeSignals}
+                </h3>
+                <BulletList items={model.observeSignals} />
+              </div>
+            ) : null}
           </SectionCard>
 
           <SectionCard
-            art="/ai-deep-reading/next-step-stairs-landscape.png"
+            art="/ai-deep-reading/runtime/next-step-stairs-landscape.webp"
             icon={<CheckSquare2 aria-hidden="true" />}
             title={t.next}
             subtitle={t.nextSub}
@@ -252,6 +268,22 @@ export function AiDeepReadingResult({
               ))}
             </ol>
           </SectionCard>
+
+          {evidenceItems.length > 0 ? (
+            <section className={styles.basisPanel} data-ai-deep-section="interpretive-basis" data-deep-reading-evidence>
+              <div className={styles.basisHeader}>
+                <h2 className={styles.basisTitle}>{t.basisTitle}</h2>
+                <p className={styles.basisSubtitle}>{t.basisSub}</p>
+              </div>
+              <ul className={styles.basisList}>
+                {evidenceItems.map((item) => (
+                  <li key={item.evidenceId} className={styles.basisTag} data-evidence-id={item.evidenceId}>
+                    {locale === "zh-Hans" ? item.labelZh : item.labelEn}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
         </div>
 
         <section className={styles.footerCta} data-ai-deep-section="full-hexagram">
@@ -261,7 +293,9 @@ export function AiDeepReadingResult({
             <ArrowRight aria-hidden="true" />
           </Link>
           <p className={styles.ctaSub}>{t.ctaSub}</p>
-          <p className={styles.visuallyHidden} data-deep-reading-disclaimer>{model.disclaimer}</p>
+          {model.disclaimer ? (
+            <p className={styles.disclaimer} data-deep-reading-disclaimer>{model.disclaimer}</p>
+          ) : null}
         </section>
       </div>
     </DeepReadingFrame>

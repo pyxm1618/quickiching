@@ -73,6 +73,7 @@ export type ProviderInput = {
 export type ProviderGenerationResult = {
   output: unknown;
   deterministicFacts: unknown;
+  model?: string;
   requestId?: string;
   tokenUsage?: { input?: number; output?: number; total?: number };
   costMetadata?: Record<string, string | number | boolean | null>;

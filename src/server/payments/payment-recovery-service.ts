@@ -13,6 +13,8 @@ export type PaymentRecoveryCandidate = {
 export type PaymentRecoveryRepository = {
   listCandidates(input: { limit: number; now: Date }): Promise<PaymentRecoveryCandidate[]>;
   markFinancialReview(input: { orderId: string; errorCode: string; now: Date }): Promise<void>;
+  markUnpaidTerminal(input: { orderId: string; errorCode: string; now: Date }): Promise<void>;
+  deferCandidate(input: { orderId: string; now: Date }): Promise<void>;
 };
 
 type PaymentRecoverySettlement = (input: {
@@ -32,16 +34,32 @@ export function createPaymentRecoveryService(dependencies: {
   const now = dependencies.now ?? (() => new Date());
 
   return {
-    async run(options: { limit?: number } = {}): Promise<{ checked: number; settled: number; reviewed: number }> {
+    async run(options: { limit?: number; deadlineAt?: number } = {}): Promise<{
+      checked: number;
+      settled: number;
+      reviewed: number;
+      closed: number;
+      deferred: number;
+    }> {
       const startedAt = now();
+      if (options.deadlineAt !== undefined && startedAt.getTime() >= options.deadlineAt) {
+        return { checked: 0, settled: 0, reviewed: 0, closed: 0, deferred: 0 };
+      }
       const candidates = await dependencies.repository.listCandidates({
         limit: Math.max(1, Math.min(options.limit ?? 5, 20)),
         now: startedAt,
       });
+      let checked = 0;
       let settled = 0;
       let reviewed = 0;
+      let closed = 0;
+      let deferred = 0;
 
       for (const candidate of candidates) {
+        const remainingMs = options.deadlineAt === undefined ? undefined : options.deadlineAt - now().getTime();
+        if (remainingMs !== undefined && remainingMs <= 0) break;
+
+        checked++;
         let lookup: Awaited<ReturnType<OneTimePaymentAuthority["getPayment"]>>;
         try {
           lookup = await dependencies.provider.getPayment({
@@ -53,8 +71,12 @@ export function createPaymentRecoveryService(dependencies: {
             expectedProviderProductId: candidate.providerProductId,
             expectedAmountMinor: candidate.amountMinor,
             expectedCurrency: candidate.currency,
+            ...(remainingMs !== undefined ? { signal: AbortSignal.timeout(remainingMs) } : {}),
           });
         } catch {
+          if (options.deadlineAt !== undefined && now().getTime() >= options.deadlineAt) {
+            break;
+          }
           await dependencies.repository.markFinancialReview({
             orderId: candidate.orderId,
             errorCode: "PAYMENT_PROVIDER_READ_UNAVAILABLE",
@@ -86,6 +108,35 @@ export function createPaymentRecoveryService(dependencies: {
           continue;
         }
 
+        if (lookup.status === "not_found") {
+          await dependencies.repository.markUnpaidTerminal({
+            orderId: candidate.orderId,
+            errorCode: "CHECKOUT_EXPIRED_CONFIRMED",
+            now: now(),
+          });
+          closed++;
+          continue;
+        }
+
+        if (lookup.status === "found" && lookup.payment.status === "pending") {
+          await dependencies.repository.deferCandidate({
+            orderId: candidate.orderId,
+            now: now(),
+          });
+          deferred++;
+          continue;
+        }
+
+        if (lookup.status === "found") {
+          await dependencies.repository.markUnpaidTerminal({
+            orderId: candidate.orderId,
+            errorCode: "PAYMENT_PROVIDER_CONFIRMED_UNPAID",
+            now: now(),
+          });
+          closed++;
+          continue;
+        }
+
         if (lookup.status === "ambiguous" || lookup.status === "contract_error") {
           await dependencies.repository.markFinancialReview({
             orderId: candidate.orderId,
@@ -98,7 +149,7 @@ export function createPaymentRecoveryService(dependencies: {
         }
       }
 
-      return { checked: candidates.length, settled, reviewed };
+      return { checked, settled, reviewed, closed, deferred };
     },
   };
 }

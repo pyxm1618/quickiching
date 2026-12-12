@@ -24,6 +24,7 @@ export type QuestionContext = {
   coreQuestionFrozenAtCast: boolean;
   setQuestion: (value: string | undefined) => void;
   freezeCoreQuestion: () => string | undefined | false;
+  unfreezeCoreQuestion: () => void;
   restartQuestion: (force?: boolean) => void;
 };
 
@@ -256,12 +257,19 @@ export function QuestionFirst({
     return frozenQuestion;
   }
 
+  function unfreezeCoreQuestion() {
+    setCoreQuestionAtCast(undefined);
+    setCoreQuestionFrozenAtCast(false);
+    setError("");
+  }
+
   const context: QuestionContext = {
     question: coreQuestionFrozenAtCast ? coreQuestionAtCast : question,
     coreQuestionAtCast,
     coreQuestionFrozenAtCast,
     setQuestion,
     freezeCoreQuestion,
+    unfreezeCoreQuestion,
     restartQuestion,
   };
 

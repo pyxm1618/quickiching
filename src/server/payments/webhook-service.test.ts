@@ -97,4 +97,24 @@ describe("Waffo webhook ingestion service (Durable)", () => {
       new WebhookServiceError("WEBHOOK_SECURITY_CONFLICT", false),
     );
   });
+
+  it("returns ignored disposition for unsupported webhook events", async () => {
+    const unsupportedEvent: NormalizedWaffoWebhook = {
+      ...event,
+      eventType: "subscription.created",
+      supported: false,
+    };
+    const service = createWaffoWebhookService({
+      verifyAndNormalize: () => unsupportedEvent,
+      repository: {
+        recordVerifiedEvent: async () => ({ inboxId: "ignored-inbox", duplicate: null }),
+      },
+    });
+
+    await expect(service.ingest("raw", "signature")).resolves.toEqual({
+      disposition: "ignored",
+      duplicate: null,
+      inboxId: "ignored-inbox",
+    });
+  });
 });

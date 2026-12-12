@@ -164,7 +164,9 @@ let cachedAuth: AuthInstance | undefined;
 export function getAuth(env: RuntimeEnv = process.env): AuthInstance {
   if (!isAuthCapabilityEnabled(env)) throw new Error("AUTH_DISABLED");
   if (cachedAuth) return cachedAuth;
-  const capabilities = resolveCommercialCapabilities(env);
+  const capabilities = resolveCommercialCapabilities(env, {
+    production: env.NODE_ENV === "production",
+  });
   if (!capabilities.capabilities.auth.enabled) throw new Error("AUTH_DISABLED");
   const { db } = getAuthDatabaseConnection(required(env, "DATABASE_URL"));
   cachedAuth = betterAuth(buildAuthOptions(db, env));

@@ -9,8 +9,8 @@ import { EN_UI_DICTIONARY } from "@/i18n/dictionaries/en";
 import type { UiDictionary } from "@/i18n/dictionaries/types";
 import { useQuestionFirstContext, useQuestionFirstResumeBoundary } from "@/components/public-reading/question-first";
 import { buildHexagramResult } from "@/domain/casting/hexagrams/compute";
+import { KING_WEN_HEXAGRAMS, hexagramByNumber } from "@/domain/casting/hexagrams/king-wen";
 import type { LineValue } from "@/domain/casting/types";
-import { CLASSICAL_HEXAGRAMS, classicalHexagramByNumber } from "@/domain/public-reading/classical";
 import {
   baseLineValuesForPrimaryHexagram,
   manualFromLineValues,
@@ -155,6 +155,14 @@ function LineValueGuide({ dictionary }: { dictionary: UiDictionary }) {
   );
 }
 
+export function shouldCloseHexagramPickerOnOutsideTarget(
+  container: { contains: (target: Node | null) => boolean } | null,
+  target: EventTarget | null,
+): boolean {
+  if (!container || !target) return false;
+  return !container.contains(target as Node);
+}
+
 export function ManualHexagramPicker({
   dictionary,
   selected,
@@ -169,9 +177,10 @@ export function ManualHexagramPicker({
   onSelect: (number: number) => void;
 }) {
   const copy = dictionary.manualCast;
+  const pickerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const selectedHexagram = classicalHexagramByNumber(selected);
+  const selectedHexagram = hexagramByNumber(selected);
 
   useEffect(() => {
     if (!open) return;
@@ -179,8 +188,23 @@ export function ManualHexagramPicker({
     return () => window.cancelAnimationFrame(frame);
   }, [open, selected]);
 
+  useEffect(() => {
+    if (!open) return;
+    function handleOutsidePress(event: Event) {
+      if (shouldCloseHexagramPickerOnOutsideTarget(pickerRef.current, event.target)) {
+        onOpenChange(false);
+      }
+    }
+    document.addEventListener("pointerdown", handleOutsidePress);
+    document.addEventListener("mousedown", handleOutsidePress);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePress);
+      document.removeEventListener("mousedown", handleOutsidePress);
+    };
+  }, [open, onOpenChange]);
+
   function focusOption(index: number) {
-    const normalized = (index + CLASSICAL_HEXAGRAMS.length) % CLASSICAL_HEXAGRAMS.length;
+    const normalized = (index + KING_WEN_HEXAGRAMS.length) % KING_WEN_HEXAGRAMS.length;
     optionRefs.current[normalized]?.focus();
   }
 
@@ -215,12 +239,12 @@ export function ManualHexagramPicker({
     }
     if (event.key === "End") {
       event.preventDefault();
-      focusOption(CLASSICAL_HEXAGRAMS.length - 1);
+      focusOption(KING_WEN_HEXAGRAMS.length - 1);
     }
   }
 
   return (
-    <div className="manual-hexagram-picker">
+    <div ref={pickerRef} className="manual-hexagram-picker">
       <button
         ref={triggerRef}
         type="button"
@@ -238,7 +262,7 @@ export function ManualHexagramPicker({
       </button>
       {open ? (
         <div className="manual-hexagram-picker-popover" id="manual-hexagram-listbox" role="listbox" aria-label={copy.selectPrimaryHexagram}>
-          {CLASSICAL_HEXAGRAMS.map((hexagram, index) => (
+          {KING_WEN_HEXAGRAMS.map((hexagram, index) => (
             <button
               ref={(node) => { optionRefs.current[index] = node; }}
               type="button"
@@ -291,8 +315,8 @@ export function ManualHexagramMovingInput({
   onToggleChangingLine: (position: number) => void;
 }) {
   const copy = dictionary.manualCast;
-  const primary = classicalHexagramByNumber(primaryHexagram);
-  const relating = relatingHexagramNumber ? classicalHexagramByNumber(relatingHexagramNumber) : null;
+  const primary = hexagramByNumber(primaryHexagram);
+  const relating = relatingHexagramNumber ? hexagramByNumber(relatingHexagramNumber) : null;
 
   return (
     <section className="manual-mode-panel manual-hexagram-moving-panel" id="manual-mode-primary-changing-panel" role="tabpanel" aria-labelledby="manual-mode-primary-changing-tab" data-manual-primary-changing-panel>

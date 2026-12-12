@@ -92,6 +92,27 @@ export function createPostgresAccountRepository(dependencies: { sql: Sql }): Pos
         await transaction`delete from sessions where user_id = ${userId}`;
         await transaction`delete from accounts where user_id = ${userId}`;
 
+        const originalEmail = typeof users[0].email === "string" ? users[0].email.trim() : "";
+        if (originalEmail) {
+          const normalizedEmail = originalEmail.toLowerCase();
+          const quotedEmail = JSON.stringify(normalizedEmail);
+          const colonSuffixedEmail = `:${normalizedEmail}`;
+          await transaction`
+            delete from verifications
+            where lower(identifier) = ${normalizedEmail}
+               or right(lower(identifier), ${colonSuffixedEmail.length}) = ${colonSuffixedEmail}
+               or lower(value) = ${normalizedEmail}
+               or position(${quotedEmail} in lower(value)) > 0
+          `;
+        }
+        await transaction`delete from login_intents where consumed_user_id = ${userId}`;
+        await transaction`
+          update refund_intents
+          set reason = 'Redacted after account deletion',
+              updated_at = clock_timestamp()
+          where user_id = ${userId}
+        `;
+
         // Existing immutable audit rows permit only user_id -> NULL. Payment and
         // entitlement rows retain the pseudonymous user FK for financial integrity.
         await transaction`update audit_events set user_id = null where user_id = ${userId}`;

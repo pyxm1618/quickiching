@@ -20,7 +20,9 @@ export async function MyReadingsPage({ zh = false }: { zh?: boolean }) {
           <MyReadingRow
             reading={reading}
             zh={zh}
-            href={`${prefix}/readings/result?session=${encodeURIComponent(reading.id)}`}
+            href={reading.hasReading
+              ? `${prefix}/readings/deep?session=${encodeURIComponent(reading.id)}`
+              : `${prefix}/readings/result?session=${encodeURIComponent(reading.id)}`}
           />
         </li>)}</ol>}
       </AccountScrollRegion>

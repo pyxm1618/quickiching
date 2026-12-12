@@ -68,4 +68,17 @@ export class PostgresPaymentRecoveryRepository implements PaymentRecoveryReposit
       `;
     });
   }
+
+  async markUnpaidTerminal(input: { orderId: string; errorCode: string; now: Date }): Promise<void> {
+    await this.markFinancialReview(input);
+  }
+
+  async deferCandidate(input: { orderId: string; now: Date }): Promise<void> {
+    await this.sql`
+      update payment_orders
+      set updated_at = ${input.now.toISOString()}
+      where id = ${input.orderId}
+        and status not in ('paid', 'refunded')
+    `;
+  }
 }

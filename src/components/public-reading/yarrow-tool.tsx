@@ -211,6 +211,7 @@ export function YarrowTool({
     setSealedReading(null);
     setHandoffError(null);
     handoffStartedRef.current = false;
+    questionContext?.unfreezeCoreQuestion();
   }
 
   function retrySealedHandoff() {

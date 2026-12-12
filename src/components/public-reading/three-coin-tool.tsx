@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { useRouter } from "next/navigation";
 import { buildPublicReading } from "@/domain/public-reading/reading";
 import type { PublicReading } from "@/domain/public-reading/types";
@@ -81,6 +81,23 @@ function readingFromSealedSession(session: ThreeCoinReadingSession | null): Publ
   }
 }
 
+export function stopThreeCoinHold(refs: {
+  holdingRef: { current: boolean };
+  shakeIntervalRef: { current: ReturnType<typeof setInterval> | null };
+  ignoreSyntheticClickRef?: { current: boolean };
+}): boolean {
+  const wasHolding = refs.holdingRef.current;
+  refs.holdingRef.current = false;
+  if (refs.shakeIntervalRef.current) {
+    clearInterval(refs.shakeIntervalRef.current);
+    refs.shakeIntervalRef.current = null;
+  }
+  if (refs.ignoreSyntheticClickRef) {
+    refs.ignoreSyntheticClickRef.current = false;
+  }
+  return wasHolding;
+}
+
 export function ThreeCoinTool({ dictionary = EN_UI_DICTIONARY }: { dictionary?: UiDictionary }) {
   const router = useRouter();
   const questionContext = useThreeCoinRitualContext();
@@ -117,12 +134,18 @@ export function ThreeCoinTool({ dictionary = EN_UI_DICTIONARY }: { dictionary?: 
       if (resume.kind === "sealed") {
         // Completed-but-not-durable facts: recovery only, never an active cast.
         setSealedReading(readingFromSealedSession(readThreeCoinSession()));
-      } else if (resume.kind === "partial" && questionContext.resumeRequested) {
-        const session = readThreeCoinSession();
-        const stored = session?.data?.steps ?? [];
-        setSteps(stored);
-        setReadingMeta(session ? { id: session.id, createdAt: session.createdAt } : null);
-        setRevealedCount(stored.length);
+      } else {
+        if (resume.kind === "none") {
+          setSealedReading(null);
+          setHandoffError(null);
+        }
+        if (resume.kind === "partial" && questionContext.resumeRequested) {
+          const session = readThreeCoinSession();
+          const stored = session?.data?.steps ?? [];
+          setSteps(stored);
+          setReadingMeta(session ? { id: session.id, createdAt: session.createdAt } : null);
+          setRevealedCount(stored.length);
+        }
       }
       setStorageError(null);
     } catch (error: unknown) {
@@ -238,13 +261,9 @@ export function ThreeCoinTool({ dictionary = EN_UI_DICTIONARY }: { dictionary?: 
     tone(1510, 0.025, 0.005, 0.018, "sine");
   }
 
-  function stopShake() {
-    holdingRef.current = false;
-    if (shakeIntervalRef.current) {
-      clearInterval(shakeIntervalRef.current);
-      shakeIntervalRef.current = null;
-    }
-  }
+  const stopShake = useCallback(() => {
+    stopThreeCoinHold({ holdingRef, shakeIntervalRef });
+  }, []);
 
   function beginHold() {
     if (!visualReady || !restored || storageBlocked || complete || visualResetting || motion === "casting" || holdingRef.current) return;
@@ -256,12 +275,22 @@ export function ThreeCoinTool({ dictionary = EN_UI_DICTIONARY }: { dictionary?: 
     shakeIntervalRef.current = setInterval(shakeTick, 155);
   }
 
-  function cancelHold() {
+  const cancelHold = useCallback(() => {
     if (!holdingRef.current) return;
     stopShake();
     setPendingStep(null);
     setMotion("idle");
-  }
+  }, [stopShake]);
+
+  const onHoldBlur = useCallback(() => {
+    ignoreSyntheticClickRef.current = false;
+    cancelHold();
+  }, [cancelHold]);
+
+  useEffect(() => {
+    window.addEventListener("blur", onHoldBlur);
+    return () => window.removeEventListener("blur", onHoldBlur);
+  }, [onHoldBlur]);
 
   function beginVisualSettlement(committedSteps: ThreeCoinStep[], next: ThreeCoinStep) {
     setSteps(committedSteps);
@@ -511,6 +540,7 @@ export function ThreeCoinTool({ dictionary = EN_UI_DICTIONARY }: { dictionary?: 
                 onPointerCancel={onPointerCancel}
                 onKeyDown={onKeyDown}
                 onKeyUp={onKeyUp}
+                onBlur={onHoldBlur}
                 onClick={onAccessibleClick}
                 disabled={!visualReady || !restored || storageBlocked || visualResetting || complete || motion === "casting"}
               >
