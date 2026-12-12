@@ -3,6 +3,7 @@ import {
   deepReadingRequestSchema,
   activeDeepReadingContextSnapshotSchema,
   readingReportSchema,
+  readingReportSchemaForLocale,
   deepReadingContextSnapshotSchema,
   validateDeepReadingEvidence,
   type DeepReadingKnowledgeBundle,
@@ -146,7 +147,7 @@ describe("Deep Reading input and evidence contract", () => {
     expect(deepReadingContextSnapshotSchema.safeParse(snapshot).success).toBe(true);
   });
 
-  it("accepts concise Chinese reports under the updated schema length thresholds", () => {
+  it("accepts concise Chinese reports while preserving strict 80/20 thresholds for English reports", () => {
     const conciseZh = {
       schemaVersion: "deep-reading-v3",
       readingVariant: "standard",
@@ -159,8 +160,22 @@ describe("Deep Reading input and evidence contract", () => {
       disclaimer: "本解读仅供个人反思参考，不构成确定性预测。",
     };
     expect(readingReportSchema.safeParse(conciseZh).success).toBe(true);
+    expect(readingReportSchemaForLocale("zh-Hans").safeParse(conciseZh).success).toBe(true);
     expect(readingReportSchema.safeParse({ ...conciseZh, directAnswer: "太短了" }).success).toBe(false);
     expect(readingReportSchema.safeParse({ ...conciseZh, disclaimer: "太短" }).success).toBe(false);
+
+    // English paid reports MUST retain the original 80-char prose and 20-char item/disclaimer minimums.
+    const validEn = report([{ evidenceId: "primary.judgment" }]);
+    const shortEnDirectAnswer = "Wait until written terms arrive before changing jobs."; // 53 chars (< 80)
+    const shortEnItem = "Verify offer."; // 13 chars (< 20)
+    const shortEnDisclaimer = "Reflective only."; // 16 chars (< 20)
+    expect(readingReportSchemaForLocale("en").safeParse(validEn).success).toBe(true);
+    expect(readingReportSchemaForLocale("en").safeParse({ ...validEn, directAnswer: shortEnDirectAnswer }).success).toBe(false);
+    expect(readingReportSchemaForLocale("en").safeParse({ ...validEn, whatMattersMost: [shortEnItem] }).success).toBe(false);
+    expect(readingReportSchemaForLocale("en").safeParse({ ...validEn, disclaimer: shortEnDisclaimer }).success).toBe(false);
+    expect(readingReportSchema.safeParse({ ...validEn, directAnswer: shortEnDirectAnswer }).success).toBe(false);
+    expect(readingReportSchema.safeParse({ ...validEn, whatMattersMost: [shortEnItem] }).success).toBe(false);
+    expect(readingReportSchema.safeParse({ ...validEn, disclaimer: shortEnDisclaimer }).success).toBe(false);
   });
 
   it("supports king_wen_use_line evidence without a line position", () => {

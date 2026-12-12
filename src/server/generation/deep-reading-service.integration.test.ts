@@ -881,4 +881,176 @@ describe("CP5C Paid Deep Reading Service & Entitlement Flow (PostgreSQL)", () =>
       locale: "en",
     })).rejects.toThrow("CASTING_NOT_FOUND");
   });
+
+  it("preserves locked question, prior job snapshot hash, audit lineage, and delivered immutability across locale retry in real PostgreSQL", async () => {
+    const retryUserId = `cp5c-locale-retry-${randomUUID()}`;
+    const orderId = randomUUID();
+    const batchId = randomUUID();
+    const castingId = randomUUID();
+    const now = new Date().toISOString();
+    const lockedQuestion = "我该换工作吗？";
+
+    await sql`
+      insert into users (id, name, email, email_verified, created_at, updated_at)
+      values (${retryUserId}, 'Locale Retry User', ${`${retryUserId}@example.com`}, true, ${now}, ${now})
+    `;
+    await sql`
+      insert into payment_orders (
+        id, user_id, product_key, quantity, amount_minor, currency, request_id,
+        provider, provider_environment, provider_product_id, provider_order_id, provider_payment_id,
+        status, paid_at, created_at, updated_at
+      ) values (${orderId}, ${retryUserId}, 'one', 1, 299, 'USD', ${`req-${orderId}`}, 'waffo', 'test', 'prod-1', ${`ord-${orderId}`}, ${`pay-${orderId}`}, 'paid', ${now}, ${now}, ${now})
+    `;
+    await sql`
+      insert into entitlement_batches (
+        id, user_id, order_id, quantity_total, quantity_available, quantity_reserved, quantity_consumed, quantity_revoked, expires_at, created_at, updated_at
+      ) values (${batchId}, ${retryUserId}, ${orderId}, 1, 1, 0, 0, 0, now() + interval '12 months', ${now}, ${now})
+    `;
+    await sql`
+      insert into casting_sessions (id, user_id, method, lifecycle, risk_status, scene, interpretation_goal, created_at, updated_at)
+      values (${castingId}, ${retryUserId}, 'three_coin', 'revealed', 'allowed', 'career', 'guidance', ${now}, ${now})
+    `;
+    await seedCastFacts(castingId, now);
+    await seedQuestionVersion(castingId, lockedQuestion, now);
+
+    // 1. First attempt in English
+    const firstAttempt = await deepReadingService.requestDeepReading({
+      userId: retryUserId,
+      castingId,
+      locale: "en",
+    });
+    expect(firstAttempt.status).toBe("queued");
+
+    const firstJobRows = await sql<{ id: string; input_snapshot_hash: string }[]>`
+      select id, input_snapshot_hash from generation_jobs where id = ${firstAttempt.jobId}
+    `;
+    const firstSnapshotHash = firstJobRows[0]!.input_snapshot_hash;
+
+    // Simulate failed first attempt and release credit back to available
+    await sql`
+      update generation_jobs set status = 'failed', structured_error_code = 'PROVIDER_ERROR', updated_at = clock_timestamp()
+      where id = ${firstAttempt.jobId}
+    `;
+    await sql`
+      update entitlement_reservations set status = 'released', lease_token = null, lease_expires_at = null, updated_at = clock_timestamp()
+      where id = ${firstAttempt.reservationId}
+    `;
+    await sql`
+      update entitlement_batches set quantity_reserved = 0, quantity_available = 1, updated_at = clock_timestamp()
+      where id = ${batchId}
+    `;
+
+    // 2. Retry in Simplified Chinese
+    const secondAttempt = await deepReadingService.requestDeepReading({
+      userId: retryUserId,
+      castingId,
+      locale: "zh-Hans",
+    });
+    expect(secondAttempt.status).toBe("queued");
+    expect(secondAttempt.jobId).not.toBe(firstAttempt.jobId);
+
+    // Verify prior failed job still holds its original English snapshot hash unchanged
+    const priorJobCheck = await sql<{ input_snapshot_hash: string; status: string }[]>`
+      select input_snapshot_hash, status from generation_jobs where id = ${firstAttempt.jobId}
+    `;
+    expect(priorJobCheck[0]?.input_snapshot_hash).toBe(firstSnapshotHash);
+    expect(priorJobCheck[0]?.status).toBe("failed");
+
+    // Verify new job & current snapshot carry the new zh-Hans hash while locking the exact original question
+    const secondJobRows = await sql<{ input_snapshot_hash: string }[]>`
+      select input_snapshot_hash from generation_jobs where id = ${secondAttempt.jobId}
+    `;
+    const secondSnapshotHash = secondJobRows[0]!.input_snapshot_hash;
+    expect(secondSnapshotHash).not.toBe(firstSnapshotHash);
+
+    const statusDuringRetry = await deepReadingService.getDeepReadingStatus({ userId: retryUserId, castingId });
+    expect(statusDuringRetry.snapshot?.schemaVersion).toBe("deep-reading-context-v2");
+    if (statusDuringRetry.snapshot?.schemaVersion === "deep-reading-context-v2") {
+      expect(statusDuringRetry.snapshot.locale).toBe("zh-Hans");
+    }
+    expect(statusDuringRetry.snapshot?.coreQuestionAtCast).toBe(lockedQuestion);
+
+    // Verify immutable audit lineage bridges previousSnapshotHash -> nextSnapshotHash
+    const auditRows = await sql<{ action: string; payload: Record<string, unknown> }[]>`
+      select action, payload from audit_events
+      where entity_id = ${castingId} and action = 'deep_reading_snapshot_locale_replaced'
+    `;
+    expect(auditRows).toHaveLength(1);
+    expect(auditRows[0]?.payload).toMatchObject({
+      previousLocale: "en",
+      nextLocale: "zh-Hans",
+      previousSnapshotHash: firstSnapshotHash,
+      nextSnapshotHash: secondSnapshotHash,
+      newJobId: secondAttempt.jobId,
+    });
+
+    // 3. Deliver the Chinese deep reading report (match finalizeDeepReadingStep DB trigger order:
+    //    job='running' & reservation='reserved' during deep_reading_results insert, then consume & complete)
+    await sql`
+      update generation_jobs
+      set status = 'running', lease_token = 'retry-lease-token',
+          lease_expires_at = clock_timestamp() + interval '5 minutes', updated_at = clock_timestamp()
+      where id = ${secondAttempt.jobId}
+    `;
+    await sql`
+      insert into generation_output_reviews (
+        id, job_id, casting_id, kind, status, reason_codes, reviewer_model_version,
+        schema_valid, safety_pass, fact_consistency_pass,
+        question_relevance_pass, context_fidelity_pass, evidence_grounding_pass,
+        interpretive_coherence_pass, actionability_pass, uncertainty_pass, language_consistency_pass, created_at
+      ) values (
+        ${randomUUID()}, ${secondAttempt.jobId}, ${castingId}, 'deep_reading', 'pass', '[]'::jsonb, 'reviewer-v3',
+        'true', 'true', 'true', 'true', 'true', 'true', 'true', 'true', 'true', 'true', clock_timestamp()
+      )
+    `;
+    await sql`
+      insert into deep_reading_results (
+        casting_id, job_id, reservation_id, output, schema_version, prompt_version, provider, model, integrity_hash, integrity_key_version, persisted_at
+      ) values (
+        ${castingId}, ${secondAttempt.jobId}, ${secondAttempt.reservationId}, '{"summary":"zh-delivered"}'::jsonb,
+        'deep-reading-v3', 'v3', 'vercel-ai-gateway', 'deepseek-chat', 'hash-zh-delivered', 'v1', clock_timestamp()
+      )
+    `;
+    await sql`
+      update entitlement_reservations set status = 'consumed', lease_token = null, lease_expires_at = null, updated_at = clock_timestamp()
+      where id = ${secondAttempt.reservationId}
+    `;
+    await sql`
+      update entitlement_batches set quantity_reserved = 0, quantity_consumed = 1, updated_at = clock_timestamp()
+      where id = ${batchId}
+    `;
+    await sql`
+      update generation_jobs set status = 'completed', completed_at = clock_timestamp(), updated_at = clock_timestamp()
+      where id = ${secondAttempt.jobId}
+    `;
+
+    // 4. Subsequent request in English MUST return the delivered Chinese report without replacing snapshot, creating jobs, or consuming credits
+    const afterDelivery = await deepReadingService.requestDeepReading({
+      userId: retryUserId,
+      castingId,
+      locale: "en",
+    });
+    expect(afterDelivery.status).toBe("completed");
+    expect(afterDelivery.output).toEqual({ summary: "zh-delivered" });
+    expect(afterDelivery.snapshot?.schemaVersion).toBe("deep-reading-context-v2");
+    if (afterDelivery.snapshot?.schemaVersion === "deep-reading-context-v2") {
+      expect(afterDelivery.snapshot.locale).toBe("zh-Hans");
+    }
+    expect(afterDelivery.snapshot?.coreQuestionAtCast).toBe(lockedQuestion);
+
+    const finalSnapHash = await sql<{ snapshot_hash: string }[]>`
+      select snapshot_hash from deep_reading_context_snapshots where casting_id = ${castingId}
+    `;
+    expect(finalSnapHash[0]?.snapshot_hash).toBe(secondSnapshotHash);
+
+    const jobCount = await sql<{ count: number }[]>`
+      select count(*)::int as count from generation_jobs where casting_id = ${castingId}
+    `;
+    expect(jobCount[0]?.count).toBe(2);
+
+    // Direct UPDATE on snapshot still blocked by PostgreSQL immutability trigger
+    await expect(
+      sql`update deep_reading_context_snapshots set snapshot_hash = 'tampered' where casting_id = ${castingId}`,
+    ).rejects.toThrow("DEEP_READING_CONTEXT_SNAPSHOT_IMMUTABLE");
+  });
 });

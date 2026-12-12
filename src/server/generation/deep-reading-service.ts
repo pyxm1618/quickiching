@@ -353,6 +353,13 @@ export function createDeepReadingService(dependencies: {
         ` as Row[];
         let snapshot: ActiveDeepReadingContextSnapshot;
         let snapshotHash: string;
+        let pendingLocaleReplacement: {
+          previousLocale: "en" | "zh-Hans";
+          previousSnapshotHash: string;
+          nextLocale: "en" | "zh-Hans";
+          nextSnapshotHash: string;
+          encryptedSnapshot: ReturnType<typeof encryptDeepReadingContextSnapshot>;
+        } | null = null;
         if (storedSnapshotRows[0]) {
           const row = storedSnapshotRows[0];
           const storedSnapshot = decryptDeepReadingContextSnapshot(castingId, {
@@ -373,19 +380,13 @@ export function createDeepReadingService(dependencies: {
             });
             const encryptedSnapshot = encryptDeepReadingContextSnapshot(castingId, refreshedSnapshot, env);
             const refreshedHash = calculateDeepReadingContextSnapshotHash(refreshedSnapshot, env);
-            // deep_reading_context_snapshots enforces BEFORE UPDATE immutability via trigger;
-            // since no deep_reading_results or active job exist here, atomically replace the snapshot for the retried locale.
-            await transaction`
-              delete from deep_reading_context_snapshots where casting_id = ${castingId}
-            `;
-            await transaction`
-              insert into deep_reading_context_snapshots (
-                casting_id, ciphertext, iv, auth_tag, encryption_key_version, snapshot_hash, created_at
-              ) values (
-                ${castingId}, ${encryptedSnapshot.ciphertext}, ${encryptedSnapshot.iv},
-                ${encryptedSnapshot.authTag}, ${encryptedSnapshot.encryptionKeyVersion}, ${refreshedHash}, clock_timestamp()
-              )
-            `;
+            pendingLocaleReplacement = {
+              previousLocale: storedSnapshot.locale,
+              previousSnapshotHash: snapshotHash,
+              nextLocale: request.locale,
+              nextSnapshotHash: refreshedHash,
+              encryptedSnapshot,
+            };
             snapshot = refreshedSnapshot;
             snapshotHash = refreshedHash;
           }
@@ -469,6 +470,50 @@ export function createDeepReadingService(dependencies: {
         const initialLeaseToken = randomUUID();
         const epoch = Number(session.generation_epoch);
         const idempotencyKey = `deep:${castingId}:${epoch}:${jobId}`;
+
+        if (pendingLocaleReplacement) {
+          // Only perform the atomic snapshot locale replacement after risk, rate-limit,
+          // and credit checks all succeed, and record an immutable audit bridge from the
+          // prior failed attempt's snapshot hash to the new locale snapshot hash.
+          const deliveredCheck = await transaction`
+            select casting_id from deep_reading_results where casting_id = ${castingId} limit 1
+          ` as Row[];
+          if (deliveredCheck[0]) {
+            throw new Error("DEEP_READING_ALREADY_DELIVERED");
+          }
+          await transaction`
+            delete from deep_reading_context_snapshots where casting_id = ${castingId}
+          `;
+          await transaction`
+            insert into deep_reading_context_snapshots (
+              casting_id, ciphertext, iv, auth_tag, encryption_key_version, snapshot_hash, created_at
+            ) values (
+              ${castingId},
+              ${pendingLocaleReplacement.encryptedSnapshot.ciphertext},
+              ${pendingLocaleReplacement.encryptedSnapshot.iv},
+              ${pendingLocaleReplacement.encryptedSnapshot.authTag},
+              ${pendingLocaleReplacement.encryptedSnapshot.encryptionKeyVersion},
+              ${pendingLocaleReplacement.nextSnapshotHash},
+              clock_timestamp()
+            )
+          `;
+          await transaction`
+            insert into audit_events (
+              id, category, action, entity_type, entity_id, user_id, payload, created_at
+            ) values (
+              ${randomUUID()}, 'generation', 'deep_reading_snapshot_locale_replaced',
+              'casting_session', ${castingId}, ${userId},
+              ${JSON.stringify({
+                previousLocale: pendingLocaleReplacement.previousLocale,
+                nextLocale: pendingLocaleReplacement.nextLocale,
+                previousSnapshotHash: pendingLocaleReplacement.previousSnapshotHash,
+                nextSnapshotHash: pendingLocaleReplacement.nextSnapshotHash,
+                newJobId: jobId,
+              })}::jsonb,
+              clock_timestamp()
+            )
+          `;
+        }
 
         await transaction`
           update entitlement_batches set quantity_available = quantity_available - 1,

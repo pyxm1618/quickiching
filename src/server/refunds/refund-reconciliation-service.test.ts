@@ -161,4 +161,41 @@ describe("refund reconciliation service", () => {
       errorCode: "REFUND_PROVIDER_READ_UNAVAILABLE",
     }));
   });
+
+  it("propagates AbortSignal bounded by deadlineAt and stops querying once budget is exhausted", async () => {
+    const first = candidate();
+    const second = { ...candidate(), refundId: "33333333-3333-4333-8333-333333333333", leaseToken: "lease-2" };
+    const repo = repository();
+    repo.claimBatch.mockResolvedValue([first, second]);
+    let currentMs = 1_000;
+    const provider = {
+      getRefundSettlement: vi.fn().mockImplementation(async (input: { signal?: AbortSignal }) => {
+        expect(input.signal).toBeInstanceOf(AbortSignal);
+        currentMs = 6_000;
+        return {
+          status: "found_pending" as const,
+          providerTicketId: "RT_1",
+          providerRefundId: null,
+          amountMinor: 699,
+          currency: "USD" as const,
+        };
+      }),
+    };
+    const service = createRefundReconciliationService({
+      repository: repo,
+      provider,
+      settle: vi.fn(),
+      storeId: "STO_test",
+      now: () => new Date(currentMs),
+    });
+
+    const summary = await service.run({ limit: 5, deadlineAt: 5_000 });
+    expect(summary).toMatchObject({ claimed: 2, settled: 0, rescheduled: 2 });
+    expect(provider.getRefundSettlement).toHaveBeenCalledTimes(1);
+    expect(repo.reschedule).toHaveBeenCalledWith(expect.objectContaining({
+      refundId: second.refundId,
+      leaseToken: second.leaseToken,
+      errorCode: "REFUND_RECONCILE_BUDGET_EXHAUSTED",
+    }));
+  });
 });

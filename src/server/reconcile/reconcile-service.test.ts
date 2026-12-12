@@ -76,7 +76,40 @@ describe("ReconcileService deadline propagation", () => {
     expect(queries.some((q) => q.includes("update workflow_runs"))).toBe(true);
   });
 
-  it("skips releasing reservations whose generation job holds an active lease and fences expired jobs", async () => {
+  it("passes the real remote deadlineAt into refundReconciliation when remote budget remains", async () => {
+    const dispatchAllPending = vi.fn().mockResolvedValue({ processedCount: 0, results: [] });
+    const sql = Object.assign(
+      async () => [],
+      { begin: async (callback: (transaction: any) => Promise<unknown>) => callback(sql as any) },
+    ) as any;
+
+    let nowMs = 1_000;
+    vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+
+    const paymentRecovery = {
+      run: vi.fn().mockImplementation(async () => {
+        nowMs = 3_000;
+        return { settled: 0 };
+      }),
+    };
+    const refundReconciliation = {
+      run: vi.fn().mockResolvedValue({ claimed: 2 }),
+    };
+
+    const service = createReconcileService({
+      sql,
+      outboxDispatcher: { dispatchAllPending } as any,
+      paymentRecovery,
+      refundReconciliation,
+    });
+
+    const metrics = await service.runReconcile({ budgetMs: 10_000 });
+    expect(paymentRecovery.run).toHaveBeenCalledWith({ limit: 5, deadlineAt: 9_000 });
+    expect(refundReconciliation.run).toHaveBeenCalledWith({ limit: 5, deadlineAt: 9_000 });
+    expect(metrics.refundsReconciled).toBe(2);
+  });
+
+  it("uses completed status contract, locks generation_jobs before entitlement_reservations, and skips active/completed jobs", async () => {
     const dispatchAllPending = vi.fn().mockResolvedValue({ processedCount: 0, results: [] });
     const executed: string[] = [];
     const sql = Object.assign(
@@ -91,7 +124,13 @@ describe("ReconcileService deadline propagation", () => {
               user_id: "user-1",
               casting_id: "casting-1",
               job_id: "job-active",
-              job_status: "running",
+            },
+            {
+              res_id: "res-completed-job",
+              batch_id: "batch-c",
+              user_id: "user-1",
+              casting_id: "casting-c",
+              job_id: "job-completed",
             },
             {
               res_id: "res-expired-job",
@@ -99,15 +138,25 @@ describe("ReconcileService deadline propagation", () => {
               user_id: "user-1",
               casting_id: "casting-2",
               job_id: "job-expired",
-              job_status: "running",
             },
           ];
         }
-        if (text.includes("select status, lease_expires_at from generation_jobs")) {
+        if (text.includes("from generation_jobs where id =")) {
           if (values[0] === "job-active") {
-            return [{ status: "running", lease_expires_at: new Date(Date.now() + 60_000).toISOString() }];
+            return [{ status: "running", lease_active: true }];
           }
-          return [{ status: "running", lease_expires_at: new Date(Date.now() - 60_000).toISOString() }];
+          if (values[0] === "job-completed") {
+            return [{ status: "completed", lease_active: false }];
+          }
+          return [{ status: "running", lease_active: false }];
+        }
+        if (text.includes("from entitlement_reservations where id =")) {
+          return [{
+            id: String(values[0]),
+            batch_id: values[0] === "res-expired-job" ? "batch-2" : "batch-1",
+            lease_expired: true,
+            orphan_expired: false,
+          }];
         }
         return [];
       },
@@ -123,8 +172,12 @@ describe("ReconcileService deadline propagation", () => {
 
     expect(metrics.reservationsReleased).toBe(1);
     const selectStrandedSql = executed.find((q) => q.includes("from entitlement_reservations r"));
-    expect(selectStrandedSql).toContain("j.status = 'running'");
-    expect(selectStrandedSql).toContain("j.lease_expires_at > clock_timestamp()");
+    expect(selectStrandedSql).toContain("coalesce(j.status::text, '') <> 'completed'");
+    expect(selectStrandedSql).not.toContain("'succeeded'");
+    const firstJobLockIdx = executed.findIndex((q) => q.includes("from generation_jobs where id =") && q.includes("for update"));
+    const firstResLockIdx = executed.findIndex((q) => q.includes("from entitlement_reservations where id =") && q.includes("for update"));
+    expect(firstJobLockIdx).toBeGreaterThan(-1);
+    expect(firstResLockIdx).toBeGreaterThan(firstJobLockIdx);
     expect(executed.some((q) => q.includes("RESERVATION_LEASE_EXPIRED"))).toBe(true);
   });
 });

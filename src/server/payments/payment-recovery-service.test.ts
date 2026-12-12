@@ -97,16 +97,68 @@ describe("one-time missed payment webhook recovery", () => {
     expect(repo.deferCandidate).toHaveBeenCalledWith(expect.objectContaining({ orderId: candidate.orderId }));
   });
 
-  it("closes abandoned not_found and terminal failed/canceled candidates to prevent queue starvation", async () => {
-    const repoNotFound = repository();
-    const serviceNotFound = createPaymentRecoveryService({
-      repository: repoNotFound,
+  it("defers fresh not_found candidates to prevent missed delayed settlements, and only closes after the 24h grace window", async () => {
+    const nowMs = Date.UTC(2026, 11, 12, 12, 0, 0);
+    const freshCandidate = {
+      ...candidate,
+      status: "checkout_created",
+      checkoutErrorCode: null,
+      createdAt: new Date(nowMs - 45 * 60 * 1000),
+      checkoutExpiresAt: new Date(nowMs - 15 * 60 * 1000),
+    };
+    const repoFresh = repository();
+    repoFresh.listCandidates.mockResolvedValue([freshCandidate]);
+    const serviceFresh = createPaymentRecoveryService({
+      repository: repoFresh,
       provider: { getPayment: vi.fn().mockResolvedValue({ status: "not_found" }) },
       settle: vi.fn(),
       storeId: "STO_test",
+      now: () => new Date(nowMs),
     });
-    await expect(serviceNotFound.run()).resolves.toMatchObject({ checked: 1, settled: 0, closed: 1 });
-    expect(repoNotFound.markUnpaidTerminal).toHaveBeenCalledWith(expect.objectContaining({
+    await expect(serviceFresh.run()).resolves.toMatchObject({ checked: 1, settled: 0, closed: 0, deferred: 1 });
+    expect(repoFresh.markUnpaidTerminal).not.toHaveBeenCalled();
+    expect(repoFresh.deferCandidate).toHaveBeenCalledWith(expect.objectContaining({ orderId: candidate.orderId }));
+
+    // Even in financial_review, within 24h grace window it is deferred (rotated), not permanently closed.
+    const withinGraceCandidate = {
+      ...candidate,
+      status: "financial_review",
+      checkoutErrorCode: "CHECKOUT_EXPIRED",
+      createdAt: new Date(nowMs - 12 * 60 * 60 * 1000),
+      checkoutExpiresAt: null,
+    };
+    const repoGrace = repository();
+    repoGrace.listCandidates.mockResolvedValue([withinGraceCandidate]);
+    const serviceGrace = createPaymentRecoveryService({
+      repository: repoGrace,
+      provider: { getPayment: vi.fn().mockResolvedValue({ status: "not_found" }) },
+      settle: vi.fn(),
+      storeId: "STO_test",
+      now: () => new Date(nowMs),
+    });
+    await expect(serviceGrace.run()).resolves.toMatchObject({ checked: 1, settled: 0, closed: 0, deferred: 1 });
+    expect(repoGrace.markUnpaidTerminal).not.toHaveBeenCalled();
+    expect(repoGrace.deferCandidate).toHaveBeenCalledTimes(1);
+
+    // Past 24h grace window in financial_review: permanently closes to prevent indefinite queue churn.
+    const staleAbandonedCandidate = {
+      ...candidate,
+      status: "financial_review",
+      checkoutErrorCode: "CHECKOUT_EXPIRED",
+      createdAt: new Date(nowMs - 30 * 60 * 60 * 1000),
+      checkoutExpiresAt: null,
+    };
+    const repoStale = repository();
+    repoStale.listCandidates.mockResolvedValue([staleAbandonedCandidate]);
+    const serviceStale = createPaymentRecoveryService({
+      repository: repoStale,
+      provider: { getPayment: vi.fn().mockResolvedValue({ status: "not_found" }) },
+      settle: vi.fn(),
+      storeId: "STO_test",
+      now: () => new Date(nowMs),
+    });
+    await expect(serviceStale.run()).resolves.toMatchObject({ checked: 1, settled: 0, closed: 1, deferred: 0 });
+    expect(repoStale.markUnpaidTerminal).toHaveBeenCalledWith(expect.objectContaining({
       orderId: candidate.orderId,
       errorCode: "CHECKOUT_EXPIRED_CONFIRMED",
     }));
@@ -159,7 +211,7 @@ describe("one-time missed payment webhook recovery", () => {
     await expect(service.run({ limit: 5, deadlineAt: 4_000 })).resolves.toMatchObject({
       checked: 1,
       settled: 0,
-      closed: 1,
+      deferred: 1,
     });
     expect(provider.getPayment).toHaveBeenCalledTimes(1);
   });

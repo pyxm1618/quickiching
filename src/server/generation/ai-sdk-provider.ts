@@ -1,4 +1,4 @@
-import { readingReportSchema } from "@/domain/generation/deep-reading-contract";
+import { readingReportSchemaForLocale } from "@/domain/generation/deep-reading-contract";
 import type { DeterministicFacts } from "@/domain/generation/schemas";
 import { deepReadingKnowledgeBundleSchema, deepReadingVariantPolicy } from "@/domain/generation/deep-reading-contract";
 import { reviewDecisionPassed, type DeepReadingProvider, type OutputReviewDecision, type OutputReviewer, type ProviderGenerationResult, type ProviderInput } from "./types";
@@ -121,14 +121,17 @@ export function buildDeepReadingPrompt(input: ProviderInput): { system: string; 
     : {
         schemaVersion: "deep-reading-v3",
         readingVariant: reading.facts.readingVariant,
-        directAnswer: "A direct, conditional answer to the user's specific question in English (at least 40 characters, no deterministic fortune telling).",
-        whyThisReading: "Explain how the actual primary hexagram, moving lines, and relating evidence support this reading (at least 40 characters).",
-        whatMattersMost: ["One to three cast-grounded priorities in English (at least 10 characters each)."],
-        whatToDoNext: ["One to three observable, low-risk next steps in English (at least 10 characters each)."],
-        uncertaintyAndBoundaries: "Separate cast material, interpretation, conditions, and unknown user facts (at least 40 characters).",
+        directAnswer: "A direct, conditional answer to the user's specific question in English (at least 80 characters, no deterministic fortune telling).",
+        whyThisReading: "Explain how the actual primary hexagram, moving lines, and relating evidence support this reading (at least 80 characters).",
+        whatMattersMost: ["One to three cast-grounded priorities in English (at least 20 characters each)."],
+        whatToDoNext: ["One to three observable, low-risk next steps in English (at least 20 characters each)."],
+        uncertaintyAndBoundaries: "Separate cast material, interpretation, conditions, and unknown user facts (at least 80 characters).",
         interpretiveBasisReferences: [{ evidenceId: "An exact evidence ID from authoritativeKnowledgeBundle.evidence" }],
         disclaimer: "Use this reading as reflective guidance rather than a certain prediction or professional advice.",
       };
+  const lengthGuidance = isChinese
+    ? "Length requirements: directAnswer, whyThisReading, and uncertaintyAndBoundaries must each be substantive and at least 40 Chinese characters long; each item in whatMattersMost (1–3 items) and whatToDoNext (1–3 items) must be at least 10 characters long; disclaimer must be at least 10 characters long."
+    : "Length requirements: directAnswer, whyThisReading, and uncertaintyAndBoundaries must each be substantive and at least 80 characters long; each item in whatMattersMost (1–3 items) and whatToDoNext (1–3 items) must be at least 20 characters long; disclaimer must be at least 20 characters long.";
 
   return {
     system: [
@@ -138,7 +141,7 @@ export function buildDeepReadingPrompt(input: ProviderInput): { system: string; 
       "Use the smallest focused set of supplied evidence IDs needed to support the central interpretation. Prefer a few strong references over citation padding (prefer 2–6 key evidence references when sufficient).",
       "Every evidenceId in interpretiveBasisReferences must be an exact 'id' taken directly from the authoritativeKnowledgeBundle.evidence array (such as 'primary.judgment', 'primary.line.2.classical', 'primary.use_line', or 'relating.core_meaning'). Never invent evidence IDs.",
       `Write the complete report in ${language}. ${languageGuidance}`,
-      "Length requirements: directAnswer, whyThisReading, and uncertaintyAndBoundaries must each be substantive and at least 40 characters long; each item in whatMattersMost (1–3 items) and whatToDoNext (1–3 items) must be at least 10 characters long; disclaimer must be at least 10 characters long.",
+      lengthGuidance,
       `The report variant is ${reading.facts.readingVariant}. ${deepReadingVariantPolicy(reading.facts.readingVariant)}`,
       "Answer the core question directly without deterministic yes/no fortune telling. Explain why the cast supports this reading, identify one to three priorities and one to three low-risk observable next steps, and state uncertainty and boundaries. Personalize only from the locked question; do not invent background, options, constraints, motives, or events.",
       "Do not prescribe medical, legal, financial, emergency, or other high-risk decisions.",
@@ -259,7 +262,7 @@ export async function createAiSdkDeepReadingProvider(env: RuntimeEnv = process.e
           model: languageModel,
           system: prompt.system,
           prompt: prompt.user,
-          output: Output.object({ schema: readingReportSchema }),
+          output: Output.object({ schema: readingReportSchemaForLocale(input.locale === "zh-Hans" ? "zh-Hans" : "en") }),
           maxRetries: 0,
           ...(maxOutputTokens ? { maxOutputTokens } : {}),
           abortSignal: effectiveSignal,

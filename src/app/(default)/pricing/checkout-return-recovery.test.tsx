@@ -204,7 +204,7 @@ describe("checkout return reconciliation", () => {
     })).toBe("inactive");
   });
 
-  it("confirms only after a fresh matched checkout context observes a real balance increase", () => {
+  it("never confirms from unrelated balance increase when authoritative order status is not paid", () => {
     const now = 2_000_000;
     const context: CheckoutReturnContext = {
       orderId: "order-1",
@@ -220,10 +220,40 @@ describe("checkout return reconciliation", () => {
       nowMs: now,
     })).toBe("checking");
 
+    // Unrelated balance increase (e.g. another order or released reservation) MUST NOT confirm this order.
+    expect(resolveCheckoutReturnPhase({
+      orderId: "order-1",
+      context,
+      credits: 5,
+      orderStatus: "checkout_created",
+      lookupSettled: true,
+      nowMs: now,
+    })).toBe("checking");
+
+    expect(resolveCheckoutReturnPhase({
+      orderId: "order-1",
+      context,
+      credits: 5,
+      lookupSettled: true,
+      lookupFailed: true,
+      nowMs: now,
+    })).toBe("checking");
+
+    expect(resolveCheckoutReturnPhase({
+      orderId: "order-1",
+      context,
+      credits: 5,
+      orderStatus: null,
+      lookupSettled: true,
+      nowMs: now,
+    })).toBe("inactive");
+
     expect(resolveCheckoutReturnPhase({
       orderId: "order-1",
       context,
       credits: 3,
+      orderStatus: "paid",
+      lookupSettled: true,
       nowMs: now,
     })).toBe("confirmed");
   });
@@ -328,7 +358,12 @@ describe("CheckoutReturnRecovery actual React component lifecycle", () => {
     vi.useRealTimers();
   });
 
-  it("continuously polls while credits are unchanged, then stops without auto-navigation when credits arrive", async () => {
+  it("continuously polls while order is checkout_created, ignores unrelated credit increases, and stops once authoritative orderStatus is paid", async () => {
+    let status = "checkout_created";
+    mockFetch.mockImplementation(async () => ({
+      ok: true,
+      json: async () => ({ orderStatus: status, availableCredits: status === "paid" ? 1 : 0 }),
+    }));
     const initialContext: CheckoutReturnContext = {
       returnUrl: "/readings/deep?session=test-casting-123",
       creditsBeforeCheckout: 0,
@@ -346,20 +381,19 @@ describe("CheckoutReturnRecovery actual React component lifecycle", () => {
 
     expect(mockRouter.refresh).not.toHaveBeenCalled();
 
+    // Even if unrelated credits increase while order is still checkout_created, must keep polling and NOT confirm.
+    await renderAndFlush(root, React.createElement(CheckoutReturnRecovery, {
+      credits: 5,
+      orderId: "ord-test-456",
+    }));
     await advanceTimersAndFlush(5000);
     expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
 
     await advanceTimersAndFlush(5000);
     expect(mockRouter.refresh).toHaveBeenCalledTimes(2);
 
+    status = "paid";
     await advanceTimersAndFlush(5000);
-    expect(mockRouter.refresh).toHaveBeenCalledTimes(3);
-
-    await renderAndFlush(root, React.createElement(CheckoutReturnRecovery, {
-      credits: 1,
-      orderId: "ord-test-456",
-    }));
-    await advanceTimersAndFlush(0);
 
     expect(mockStorage.getItem(CHECKOUT_RETURN_CONTEXT_KEY)).not.toBeNull();
     expect(mockAssign).not.toHaveBeenCalled();
@@ -369,7 +403,53 @@ describe("CheckoutReturnRecovery actual React component lifecycle", () => {
     expect(mockRouter.refresh.mock.calls.length).toBe(refreshesAtCompletion);
   });
 
-  it("stops polling after 30s timeout when credits never arrive", async () => {
+  it("preserves recovery context and orderId when authoritative order lookup temporarily fails (503/network), then confirms on recovery", async () => {
+    let available = false;
+    mockFetch.mockImplementation(async () => {
+      if (!available) {
+        return { ok: false, status: 503, json: async () => ({ error: "AUTH_UNAVAILABLE" }) };
+      }
+      return { ok: true, json: async () => ({ orderStatus: "paid", availableCredits: 3 }) };
+    });
+    const initialContext: CheckoutReturnContext = {
+      returnUrl: "/readings/deep?session=transient-503",
+      creditsBeforeCheckout: 0,
+      orderId: "ord-transient-503",
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 10 * 60_000,
+    };
+    writeCheckoutReturnContext(mockStorage as unknown as Storage, initialContext);
+
+    await renderAndFlush(root, React.createElement(CheckoutReturnRecovery, {
+      credits: 3, // Unrelated credit increase must not confirm while lookup fails
+      orderId: "ord-transient-503",
+    }));
+    await advanceTimersAndFlush(0);
+
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(mockStorage.getItem(CHECKOUT_RETURN_CONTEXT_KEY)).not.toBeNull();
+
+    // Continues polling during temporary lookup outage
+    await advanceTimersAndFlush(5000);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+
+    // Server recovers and reports paid
+    available = true;
+    await advanceTimersAndFlush(5000);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(mockStorage.getItem(CHECKOUT_RETURN_CONTEXT_KEY)).not.toBeNull();
+
+    const refreshesAtConfirm = mockRouter.refresh.mock.calls.length;
+    await advanceTimersAndFlush(10_000);
+    expect(mockRouter.refresh.mock.calls.length).toBe(refreshesAtConfirm);
+  });
+
+  it("stops polling after 30s timeout when order stays checkout_created", async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ orderStatus: "checkout_created", availableCredits: 0 }),
+    });
     const initialContext: CheckoutReturnContext = {
       returnUrl: "/readings/deep?session=test-casting-timeout",
       creditsBeforeCheckout: 0,
@@ -526,6 +606,10 @@ describe("CheckoutReturnRecovery actual React component lifecycle", () => {
   });
 
   it("recovers checkout context from localStorage when sessionStorage was cleared in a new tab", async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ orderStatus: "checkout_created", availableCredits: 0 }),
+    });
     const initialContext: CheckoutReturnContext = {
       returnUrl: "/readings/deep?session=cross-tab-cast",
       creditsBeforeCheckout: 0,

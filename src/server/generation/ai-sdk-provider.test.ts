@@ -87,9 +87,12 @@ describe("paid Deep Reading AI adapter", () => {
   });
 
   it("fails closed when the immutable context bundle is absent", () => {
+    const enPrompt = buildDeepReadingPrompt({ ...input, locale: "en" });
+    expect(enPrompt.system).toContain("at least 80 characters");
+    expect(enPrompt.system).toContain("at least 20 characters");
     const zhPrompt = buildDeepReadingPrompt({ ...input, locale: "zh-Hans" });
     expect(zhPrompt.system).toContain("Simplified Chinese");
-    expect(zhPrompt.system).toContain("at least 40 characters");
+    expect(zhPrompt.system).toContain("at least 40 Chinese characters");
     const parsedZhUser = JSON.parse(zhPrompt.user);
     expect(parsedZhUser.requiredSchema.disclaimer.length).toBeGreaterThanOrEqual(10);
     expect(parsedZhUser.requiredSchema.disclaimer).toContain("仅用于");

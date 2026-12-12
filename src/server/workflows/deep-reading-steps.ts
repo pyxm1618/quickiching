@@ -3,7 +3,7 @@ import type { Sql, TransactionSql } from "postgres";
 import { FatalError } from "workflow";
 import { getPostgresClient } from "@/server/db/client";
 import type { DeterministicFacts } from "@/domain/generation/schemas";
-import { readingReportSchema, validateDeepReadingEvidence, type ActiveDeepReadingContextSnapshot } from "@/domain/generation/deep-reading-contract";
+import { readingReportSchemaForLocale, validateDeepReadingEvidence, type ActiveDeepReadingContextSnapshot } from "@/domain/generation/deep-reading-contract";
 import { createAiSdkDeepReadingProvider, createAiSdkOutputReviewer, reviewDecisionPassed } from "@/server/generation/ai-sdk-provider";
 import { getServerConfig } from "@/server/config";
 import type { OutputReviewDecision, ProviderGenerationResult, ProviderInput } from "@/server/generation/types";
@@ -317,7 +317,8 @@ export async function generateDeepReadingStep(input: {
   try {
     const provider = await createAiSdkDeepReadingProvider();
     const generated = await provider.generateReading(input.providerInput, new AbortController().signal);
-    const report = readingReportSchema.parse(generated.output);
+    const reportLocale = input.providerInput.locale === "zh-Hans" ? "zh-Hans" : "en";
+    const report = readingReportSchemaForLocale(reportLocale).parse(generated.output);
     const knowledge = input.providerInput.knowledge;
     if (!knowledge) throw fatal("DEEP_READING_CONTEXT_UNAVAILABLE");
     const evidence = validateDeepReadingEvidence(report, knowledge, {
@@ -325,6 +326,7 @@ export async function generateDeepReadingStep(input: {
       relatingHexagramNumber: input.providerInput.facts.relatingHexagramNumber,
       movingLinePositions: input.providerInput.facts.movingLinePositions,
       readingVariant: input.providerInput.facts.readingVariant,
+      locale: reportLocale,
     });
     if (!evidence.valid) throw fatal("DEEP_READING_EVIDENCE_INVALID");
     if (JSON.stringify(generated.deterministicFacts) !== JSON.stringify(input.providerInput.facts)) {
@@ -465,12 +467,13 @@ export async function finalizeDeepReadingStep(input: {
       if (JSON.stringify(input.generationResult.deterministicFacts) !== JSON.stringify(facts)) {
         throw fatal("DETERMINISTIC_FACTS_MISMATCH");
       }
-      const output = readingReportSchema.parse(input.generationResult.output);
+      const output = readingReportSchemaForLocale(snapshot.locale).parse(input.generationResult.output);
       const evidence = validateDeepReadingEvidence(output, snapshot.knowledge, {
         primaryHexagramNumber: facts.primaryHexagramNumber,
         relatingHexagramNumber: facts.relatingHexagramNumber,
         movingLinePositions: facts.movingLinePositions,
         readingVariant: facts.readingVariant,
+        locale: snapshot.locale,
       });
       if (!evidence.valid) throw fatal("DEEP_READING_EVIDENCE_INVALID");
       const config = getServerConfig();

@@ -52,6 +52,8 @@ export function resolveCheckoutReturnPhase(input: {
   context: CheckoutReturnContext | null;
   credits: number;
   orderStatus?: string | null;
+  lookupSettled?: boolean;
+  lookupFailed?: boolean;
   elapsedMs?: number;
   nowMs?: number;
 }): ReturnPhase {
@@ -64,7 +66,14 @@ export function resolveCheckoutReturnPhase(input: {
     if ((input.elapsedMs ?? 0) >= CHECKOUT_CONFIRMATION_WINDOW_MS) return "delayed";
     return "checking";
   }
-  if (input.orderStatus === "refunded") {
+  if (input.lookupFailed) {
+    if ((input.elapsedMs ?? 0) >= CHECKOUT_CONFIRMATION_WINDOW_MS) return "delayed";
+    return "checking";
+  }
+  if (input.lookupSettled === false) {
+    return "checking";
+  }
+  if (input.orderStatus === "refunded" || input.orderStatus === null) {
     return "inactive";
   }
 
@@ -72,7 +81,6 @@ export function resolveCheckoutReturnPhase(input: {
   if (!matchingContext || !isCheckoutReturnContextFresh(matchingContext, input.nowMs ?? Date.now())) {
     return "inactive";
   }
-  if (input.credits > matchingContext.creditsBeforeCheckout) return "confirmed";
   if ((input.elapsedMs ?? 0) >= CHECKOUT_CONFIRMATION_WINDOW_MS) return "delayed";
   return "checking";
 }
@@ -116,9 +124,8 @@ export function CheckoutReturnRecovery({
     if (!orderId) return;
     if (serverOrderStatus === "paid") return;
     if (typeof fetch !== "function") {
-      setServerOrderStatus(null);
+      setServerLookupFailed(true);
       setServerLookupSettled(true);
-      setServerLookupFailed(false);
       return;
     }
 
@@ -168,22 +175,22 @@ export function CheckoutReturnRecovery({
     const matched = readCheckoutReturnContextFromStorages(storages, nowMs, orderId);
     setContext(matched);
 
-    if (!matched && !serverLookupSettled) {
+    if (!serverLookupSettled) {
       setPhase("checking");
       return;
     }
 
     const elapsedMs = nowMs - startedAtRef.current;
-    const nextPhase = !matched && serverLookupFailed && serverOrderStatus === undefined
-      ? (elapsedMs >= CHECKOUT_CONFIRMATION_WINDOW_MS ? "delayed" : "checking")
-      : resolveCheckoutReturnPhase({
-          orderId,
-          context: matched,
-          credits: displayedCredits,
-          orderStatus: serverOrderStatus,
-          elapsedMs,
-          nowMs,
-        });
+    const nextPhase = resolveCheckoutReturnPhase({
+      orderId,
+      context: matched,
+      credits: displayedCredits,
+      orderStatus: serverOrderStatus,
+      lookupSettled: serverLookupSettled,
+      lookupFailed: serverLookupFailed,
+      elapsedMs,
+      nowMs,
+    });
 
     if (nextPhase === "inactive") {
       setPhase("inactive");

@@ -19,6 +19,10 @@ function mapCandidate(row: Row): PaymentRecoveryCandidate {
     providerPaymentId: nullableString(row.provider_payment_id),
     amountMinor: Number(row.amount_minor),
     currency: "USD",
+    status: row.status == null ? undefined : String(row.status),
+    checkoutErrorCode: nullableString(row.checkout_error_code),
+    createdAt: row.created_at == null ? undefined : new Date(String(row.created_at)),
+    checkoutExpiresAt: row.checkout_expires_at == null ? null : new Date(String(row.checkout_expires_at)),
   };
 }
 
@@ -30,7 +34,8 @@ export class PostgresPaymentRecoveryRepository implements PaymentRecoveryReposit
     const limit = Math.max(1, Math.min(input.limit, 20));
     const rows = await this.sql`
       select id, provider_environment, provider_product_id, provider_order_id,
-        provider_payment_id, amount_minor, currency
+        provider_payment_id, amount_minor, currency,
+        status, checkout_error_code, created_at, checkout_expires_at
       from payment_orders
       where provider = 'waffo'
         and (

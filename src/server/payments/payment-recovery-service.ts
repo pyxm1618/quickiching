@@ -1,5 +1,7 @@
 import type { AuthoritativePayment, OneTimePaymentAuthority } from "./provider-authority";
 
+export const NOT_FOUND_TERMINAL_GRACE_MS = 24 * 60 * 60 * 1000;
+
 export type PaymentRecoveryCandidate = {
   orderId: string;
   environment: "test" | "prod";
@@ -8,7 +10,25 @@ export type PaymentRecoveryCandidate = {
   providerPaymentId: string | null;
   amountMinor: number;
   currency: "USD";
+  status?: string;
+  checkoutErrorCode?: string | null;
+  createdAt?: Date;
+  checkoutExpiresAt?: Date | null;
 };
+
+function canCloseNotFoundCandidate(candidate: PaymentRecoveryCandidate, now: Date): boolean {
+  if (candidate.status !== "financial_review") return false;
+  if (
+    candidate.checkoutErrorCode !== "CHECKOUT_EXPIRED"
+    && candidate.checkoutErrorCode !== "CHECKOUT_PROVIDER_OUTCOME_UNCERTAIN"
+    && candidate.checkoutErrorCode !== "PAYMENT_PROVIDER_READ_UNAVAILABLE"
+  ) {
+    return false;
+  }
+  const referenceTime = candidate.checkoutExpiresAt ?? candidate.createdAt;
+  if (!referenceTime || !Number.isFinite(referenceTime.getTime())) return false;
+  return now.getTime() - referenceTime.getTime() >= NOT_FOUND_TERMINAL_GRACE_MS;
+}
 
 export type PaymentRecoveryRepository = {
   listCandidates(input: { limit: number; now: Date }): Promise<PaymentRecoveryCandidate[]>;
@@ -109,12 +129,24 @@ export function createPaymentRecoveryService(dependencies: {
         }
 
         if (lookup.status === "not_found") {
-          await dependencies.repository.markUnpaidTerminal({
-            orderId: candidate.orderId,
-            errorCode: "CHECKOUT_EXPIRED_CONFIRMED",
-            now: now(),
-          });
-          closed++;
+          const checkTime = now();
+          if (canCloseNotFoundCandidate(candidate, checkTime)) {
+            await dependencies.repository.markUnpaidTerminal({
+              orderId: candidate.orderId,
+              errorCode: "CHECKOUT_EXPIRED_CONFIRMED",
+              now: checkTime,
+            });
+            closed++;
+          } else {
+            // Do not permanently close on a single early not_found; rotate to the tail
+            // of the updated_at queue so delayed settlements remain recoverable while
+            // never starving newer orders.
+            await dependencies.repository.deferCandidate({
+              orderId: candidate.orderId,
+              now: checkTime,
+            });
+            deferred++;
+          }
           continue;
         }
 

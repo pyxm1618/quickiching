@@ -22,7 +22,7 @@ type PaymentRecoveryRunner = {
 };
 
 type RefundReconciliationRunner = {
-  run(options?: { limit?: number }): Promise<{ claimed: number }>;
+  run(options?: { limit?: number; deadlineAt?: number }): Promise<{ claimed: number }>;
 };
 
 export function createReconcileService(dependencies: {
@@ -73,13 +73,11 @@ export function createReconcileService(dependencies: {
       }
 
       // 3. Reconcile durable refund intents by authenticated provider READ only.
+      // Pass the exact remote deadline so refund reconciliation enforces the real
+      // time boundary via AbortSignal rather than approximating via batch size.
       if (!isRemoteBudgetExhausted() && refundReconciliation) {
-        const remainingRemoteMs = remoteDeadlineAt - Date.now();
-        if (remainingRemoteMs > 0) {
-          const refundLimit = Math.max(1, Math.min(5, Math.floor(remainingRemoteMs / 1_500)));
-          const refundSummary = await refundReconciliation.run({ limit: refundLimit });
-          refundsReconciled = refundSummary.claimed;
-        }
+        const refundSummary = await refundReconciliation.run({ limit: 5, deadlineAt: remoteDeadlineAt });
+        refundsReconciled = refundSummary.claimed;
       }
 
       // 4. Reconcile expired checkout initializations & expired checkout URLs.
@@ -136,96 +134,125 @@ export function createReconcileService(dependencies: {
       }
 
       // 6. Release stranded reservations.
+      // Lock order MUST match finalizeDeepReadingStep (generation_jobs -> entitlement_reservations -> entitlement_batches)
+      // to prevent AB/BA deadlocks during concurrent delivery and reconciliation.
       if (!isBudgetExhausted()) {
-        reservationsReleased = await sql.begin(async (transaction) => {
-          const strandedRows = await transaction`
-            select r.id as res_id, r.batch_id, r.user_id, r.casting_id, r.job_id,
-              j.status as job_status
-            from entitlement_reservations r
-            left join generation_jobs j on j.id = r.job_id
-            where r.status = 'reserved'
-              and not (
-                j.status = 'running'
-                and j.lease_expires_at is not null
-                and j.lease_expires_at > clock_timestamp()
-              )
-              and coalesce(j.status::text, '') <> 'succeeded'
-              and (
-                j.status in ('failed', 'timed_out', 'dead_letter')
-                or (r.lease_expires_at is not null and r.lease_expires_at <= clock_timestamp())
-                or (j.id is null and r.created_at <= clock_timestamp() - interval '10 minutes')
-              )
-            limit 50
-            for update of r
-          ` as Array<{
-            res_id: string;
-            batch_id: string;
-            user_id: string;
-            casting_id: string;
-            job_id: string | null;
-            job_status: string | null;
-          }>;
+        const candidateRows = await sql`
+          select r.id as res_id, r.batch_id, r.user_id, r.casting_id, r.job_id
+          from entitlement_reservations r
+          left join generation_jobs j on j.id = r.job_id
+          where r.status = 'reserved'
+            and not (
+              j.status = 'running'
+              and j.lease_expires_at is not null
+              and j.lease_expires_at > clock_timestamp()
+              and j.timeout_at > clock_timestamp()
+            )
+            and coalesce(j.status::text, '') <> 'completed'
+            and (
+              j.status in ('failed', 'timed_out', 'dead_letter')
+              or (r.lease_expires_at is not null and r.lease_expires_at <= clock_timestamp())
+              or (j.id is null and r.created_at <= clock_timestamp() - interval '10 minutes')
+            )
+          order by r.created_at asc, r.id asc
+          limit 50
+        ` as Array<{
+          res_id: string;
+          batch_id: string;
+          user_id: string;
+          casting_id: string;
+          job_id: string | null;
+        }>;
 
-          let releasedCount = 0;
-          for (const row of strandedRows) {
-            if (isBudgetExhausted()) break;
-            if (row.job_id && (row.job_status === "queued" || row.job_status === "running")) {
-              const lockedJobs = await transaction`
-                select status, lease_expires_at
+        for (const candidate of candidateRows) {
+          if (isBudgetExhausted()) break;
+          const released = await sql.begin(async (transaction) => {
+            // 1) Lock generation_jobs first (if linked), matching finalizeDeepReadingStep.
+            let lockedJob: {
+              status: string;
+              lease_active: boolean;
+            } | null = null;
+            if (candidate.job_id) {
+              const jobRows = await transaction`
+                select status,
+                  (status = 'running'
+                    and lease_expires_at is not null
+                    and lease_expires_at > clock_timestamp()
+                    and timeout_at > clock_timestamp()) as lease_active
                 from generation_jobs
-                where id = ${row.job_id}
+                where id = ${candidate.job_id}
                 limit 1
                 for update
-              ` as Array<{ status: string; lease_expires_at: Date | string | null }>;
-              const job = lockedJobs[0];
-              if (job) {
-                const leaseActive = job.status === "running"
-                  && job.lease_expires_at !== null
-                  && new Date(job.lease_expires_at).getTime() > Date.now();
-                if (leaseActive || job.status === "succeeded") {
-                  continue;
-                }
-                if (job.status === "queued" || job.status === "running") {
-                  await transaction`
-                    update generation_jobs
-                    set status = 'timed_out',
-                        lease_token = null,
-                        lease_expires_at = null,
-                        structured_error_code = 'RESERVATION_LEASE_EXPIRED',
-                        updated_at = clock_timestamp()
-                    where id = ${row.job_id}
-                      and status in ('queued', 'running')
-                  `;
-                }
-              }
+              ` as Array<{ status: string; lease_active: boolean }>;
+              lockedJob = jobRows[0] ?? null;
             }
+
+            // 2) Lock entitlement_reservations second.
+            const resRows = await transaction`
+              select id, batch_id,
+                (lease_expires_at is not null and lease_expires_at <= clock_timestamp()) as lease_expired,
+                (created_at <= clock_timestamp() - interval '10 minutes') as orphan_expired
+              from entitlement_reservations
+              where id = ${candidate.res_id} and status = 'reserved'
+              limit 1
+              for update
+            ` as Array<{ id: string; batch_id: string; lease_expired: boolean; orphan_expired: boolean }>;
+            const reservation = resRows[0];
+            if (!reservation) return false;
+
+            if (lockedJob) {
+              if (lockedJob.status === "completed" || lockedJob.lease_active) {
+                return false;
+              }
+              const jobTerminated = lockedJob.status === "failed"
+                || lockedJob.status === "timed_out"
+                || lockedJob.status === "dead_letter";
+              if (!jobTerminated && !reservation.lease_expired) {
+                return false;
+              }
+              if (lockedJob.status === "queued" || lockedJob.status === "running") {
+                await transaction`
+                  update generation_jobs
+                  set status = 'timed_out',
+                      lease_token = null,
+                      lease_expires_at = null,
+                      structured_error_code = 'RESERVATION_LEASE_EXPIRED',
+                      updated_at = clock_timestamp()
+                  where id = ${candidate.job_id}
+                    and status in ('queued', 'running')
+                `;
+              }
+            } else if (!reservation.lease_expired && !reservation.orphan_expired) {
+              return false;
+            }
+
             await transaction`
               update entitlement_reservations
               set status = 'released', lease_token = null, lease_expires_at = null,
                   updated_at = clock_timestamp()
-              where id = ${row.res_id} and status = 'reserved'
+              where id = ${reservation.id} and status = 'reserved'
             `;
             await transaction`
               update entitlement_batches
               set quantity_reserved = greatest(0, quantity_reserved - 1),
                   quantity_available = quantity_available + 1,
                   updated_at = clock_timestamp()
-              where id = ${row.batch_id}
+              where id = ${reservation.batch_id}
             `;
             await transaction`
               insert into entitlement_ledger (
                 id, batch_id, order_id, action, quantity, business_key, created_at
               )
-              select ${randomUUID()}, ${row.batch_id}, b.order_id, 'release', 1,
-                ${`release:${row.res_id}`}, clock_timestamp()
+              select ${randomUUID()}, ${reservation.batch_id}, b.order_id, 'release', 1,
+                ${`release:${reservation.id}`}, clock_timestamp()
               from entitlement_batches b
-              where b.id = ${row.batch_id}
+              where b.id = ${reservation.batch_id}
               on conflict (business_key) do nothing
             `;
-            releasedCount++;
-          }
-          return releasedCount;
-        });
+            return true;
+          });
+          if (released) reservationsReleased++;
+        }
       }
 
       // 7. Recover stuck workflow runs.
