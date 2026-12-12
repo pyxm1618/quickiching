@@ -264,7 +264,7 @@ export function normalizeDeepReadingViewModel(
     return {
       schemaVersion: "ai-deep-reading-view-v1", sourceSchemaVersion: active.data.schemaVersion,
       coreLead: active.data.directAnswer, coreDetail: "", whyItems: [active.data.whyThisReading],
-      changeItems: active.data.whatMattersMost, actionSignals: active.data.whatMattersMost,
+      changeItems: active.data.whatMattersMost, actionSignals: [],
       observeSignals: [active.data.uncertaintyAndBoundaries], nextSteps: active.data.whatToDoNext,
       disclaimer: active.data.disclaimer,
       evidenceIds: evidenceReferences.map(({ evidenceId }) => evidenceId),

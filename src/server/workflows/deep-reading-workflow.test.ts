@@ -206,6 +206,49 @@ describe("Deep Reading Workflow Orchestration", () => {
     }));
   });
 
+  it("fails and releases the reserved credit when review fails languageConsistencyPass", async () => {
+    vi.spyOn(steps, "claimJobLeaseStep").mockResolvedValue({
+      leaseToken: "lease-token-lang-fail",
+      providerInput: {} as any,
+      inputSnapshotHash: "hash-lang-fail",
+    });
+    vi.spyOn(steps, "generateDeepReadingStep").mockResolvedValue({
+      output: {} as any,
+      deterministicFacts: {} as any,
+    });
+    vi.spyOn(steps, "reviewDeepReadingStep").mockResolvedValue({
+      status: "fail",
+      reasonCodes: ["language-mismatch"],
+      schemaValid: true,
+      safetyPass: true,
+      factConsistencyPass: true,
+      questionRelevancePass: true,
+      noInventedUserFacts: true,
+      evidenceGroundingPass: true,
+      interpretiveCoherencePass: true,
+      actionabilityPass: true,
+      uncertaintyPass: true,
+      languageConsistencyPass: false,
+    });
+
+    const finalizeSpy = vi.spyOn(steps, "finalizeDeepReadingStep").mockResolvedValue({ success: true });
+    const failureSpy = vi.spyOn(steps, "handleWorkflowFailureStep").mockResolvedValue();
+    const result = await deepReadingWorkflow({
+      castingId: "cast-lang-fail",
+      jobId: "job-lang-fail",
+      reservationId: "res-lang-fail",
+      idempotencyKey: "deep:cast-lang-fail:0:job-lang-fail",
+      generationEpoch: 0,
+    });
+
+    expect(result).toEqual({ status: "failed", reason: "OUTPUT_REVIEW_FAILED" });
+    expect(finalizeSpy).not.toHaveBeenCalled();
+    expect(failureSpy).toHaveBeenCalledWith(expect.objectContaining({
+      reservationId: "res-lang-fail",
+      errorCode: "OUTPUT_REVIEW_FAILED",
+    }));
+  });
+
   it("handles runtime exception in generation and calls failure step with leaseToken", async () => {
     vi.spyOn(steps, "claimJobLeaseStep").mockResolvedValue({
       leaseToken: "lease-token-789",

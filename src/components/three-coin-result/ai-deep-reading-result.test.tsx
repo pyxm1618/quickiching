@@ -59,9 +59,15 @@ describe("AiDeepReadingResult presentation", () => {
     expect(html).toContain("当前阶段更适合先稳步核实外部条件");
     expect(html).toContain("第四，切忌在条件不明前仓促表态。");
 
-    // No duplicate rendering of whatMattersMost in timing actionSignals
+    // No duplicate rendering of whatMattersMost in timing actionSignals, and v3 semantic headings replace v2 headings
+    expect(html).toContain("最值得关注的要点");
+    expect(html).toContain("基于本次卦象整理的核心关注点。");
+    expect(html).toContain("解读边界与待观察条件");
+    expect(html).toContain("卦象所能提示的范围，以及仍需现实核实的未知因素。");
+    expect(html).not.toContain("这件事可能带来什么变化");
+    expect(html).not.toContain("什么情况下值得行动");
     expect(html).not.toContain("值得行动的信号：");
-    expect(html).toContain("更适合继续观察的信号：");
+    expect(html).not.toContain("更适合继续观察的信号：");
     expect(html).toContain("卦象无法替代你对实际录用条款与财务储备的核实");
 
     // Human-readable evidence references rendered
@@ -82,6 +88,94 @@ describe("AiDeepReadingResult presentation", () => {
     expect(html).toContain("/ai-deep-reading/runtime/timing-plum-landscape.webp");
     expect(html).toContain("/ai-deep-reading/runtime/next-step-stairs-landscape.webp");
     expect(html).not.toContain(".png");
+  });
+
+  it("renders English v3 report with v3 semantic section titles and no misleading observeSignals subheading", () => {
+    const model = normalizeDeepReadingViewModel({
+      schemaVersion: "deep-reading-v3",
+      readingVariant: "standard",
+      directAnswer: "Proceed conditionally by verifying concrete written terms before committing to a major role change.",
+      whyThisReading: "Hexagram 47 highlights real constraints while moving line 2 points to incoming support that still needs verification.",
+      whatMattersMost: [
+        "Verify whether decision-making authority matches your actual responsibilities.",
+      ],
+      whatToDoNext: [
+        "Ask for a written summary of initial milestones before making a final decision.",
+      ],
+      uncertaintyAndBoundaries: "This cast frames what to examine and cannot verify your actual authority, team resources, or approval process.",
+      interpretiveBasisReferences: [{ evidenceId: "primary.judgment" }],
+      disclaimer: "Use this reading as reflective guidance rather than a certain prediction or professional advice.",
+    });
+    expect(model).not.toBeNull();
+
+    const html = renderToStaticMarkup(
+      <AiDeepReadingResult
+        model={model!}
+        question="Should I accept a lateral transfer?"
+        createdAt="2026-10-25T08:00:00.000Z"
+        locale="en"
+        freeHref="/readings/result?session=cast-en-v3"
+      />,
+    );
+
+    expect(html).toContain("What Matters Most");
+    expect(html).toContain("The key priorities grounded in this cast.");
+    expect(html).toContain("Boundaries &amp; What Remains Uncertain");
+    expect(html).toContain("What this cast can frame and what still depends on real-world verification.");
+    expect(html).not.toContain("What This Change Can Bring");
+    expect(html).not.toContain("When It’s Worth Taking Action");
+    expect(html).not.toContain("More suitable to keep observing if:");
+    expect(html).not.toContain("Signals that it’s worth taking action:");
+    expect(html).toContain("This cast frames what to examine and cannot verify your actual authority");
+  });
+
+  it("preserves original v2 section titles and dual signal subheadings for historical deep-reading-v2 reports", () => {
+    const v2Model = {
+      schemaVersion: "ai-deep-reading-view-v1" as const,
+      sourceSchemaVersion: "deep-reading-v2" as const,
+      coreLead: "Keep the next move reversible while you verify concrete commitments.",
+      coreDetail: "",
+      whyItems: ["The historical cast maps a tension between speed and dependability."],
+      changeItems: ["Check dependable support before committing to a larger change."],
+      actionSignals: ["Advance only when written scope and support are confirmed."],
+      observeSignals: [
+        "Look for concrete commitments and observable follow-through.",
+        "The reading cannot establish another person’s future choice.",
+      ],
+      nextSteps: ["Review one concrete signal before deciding."],
+      disclaimer: "Use this report as reflective guidance, not a certain prediction.",
+      evidenceIds: ["primary.judgment"],
+    };
+
+    const htmlEn = renderToStaticMarkup(
+      <AiDeepReadingResult
+        model={v2Model}
+        question="Historical v2 question"
+        createdAt="2026-10-25T08:00:00.000Z"
+        locale="en"
+        freeHref="/readings/result?session=cast-v2-en"
+      />,
+    );
+    expect(htmlEn).toContain("What This Change Can Bring");
+    expect(htmlEn).toContain("When It’s Worth Taking Action");
+    expect(htmlEn).toContain("Signals that it’s worth taking action:");
+    expect(htmlEn).toContain("More suitable to keep observing if:");
+    expect(htmlEn).not.toContain("Boundaries &amp; What Remains Uncertain");
+
+    const htmlZh = renderToStaticMarkup(
+      <AiDeepReadingResult
+        model={v2Model}
+        question="历史 v2 问题"
+        createdAt="2026-10-25T08:00:00.000Z"
+        locale="zh-Hans"
+        freeHref="/zh/readings/result?session=cast-v2-zh"
+      />,
+    );
+    expect(htmlZh).toContain("这件事可能带来什么变化");
+    expect(htmlZh).toContain("什么情况下值得行动");
+    expect(htmlZh).toContain("值得行动的信号：");
+    expect(htmlZh).toContain("更适合继续观察的信号：");
+    expect(htmlZh).not.toContain("解读边界与待观察条件");
   });
 
   it("uses min-height on desktop questionPanel and coreAnswer and runtime WebP backgrounds in CSS", () => {

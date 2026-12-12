@@ -1288,4 +1288,168 @@ describe("CP5C Paid Deep Reading Service & Entitlement Flow (PostgreSQL)", () =>
       await closeCommercialDatabaseConnection();
     }
   });
+
+  it("blocks delivery and releases reserved credit in real PostgreSQL when language consistency fails", async () => {
+    const langUserId = `cp5c-lang-fail-${randomUUID()}`;
+    const orderId = randomUUID();
+    const batchId = randomUUID();
+    const castingId = randomUUID();
+    const now = new Date().toISOString();
+
+    await sql`
+      insert into users (id, name, email, email_verified, created_at, updated_at)
+      values (${langUserId}, 'Lang Fail User', ${`${langUserId}@example.com`}, true, ${now}, ${now})
+    `;
+    await sql`
+      insert into payment_orders (
+        id, user_id, product_key, quantity, amount_minor, currency, request_id,
+        provider, provider_environment, provider_product_id, provider_order_id, provider_payment_id,
+        status, paid_at, created_at, updated_at
+      ) values (${orderId}, ${langUserId}, 'one', 1, 299, 'USD', ${`req-${orderId}`}, 'waffo', 'test', 'prod-1', ${`ord-${orderId}`}, ${`pay-${orderId}`}, 'paid', ${now}, ${now}, ${now})
+    `;
+    await sql`
+      insert into entitlement_batches (
+        id, user_id, order_id, quantity_total, quantity_available, quantity_reserved, quantity_consumed, quantity_revoked, expires_at, created_at, updated_at
+      ) values (${batchId}, ${langUserId}, ${orderId}, 1, 1, 0, 0, 0, now() + interval '12 months', ${now}, ${now})
+    `;
+    await sql`
+      insert into casting_sessions (id, user_id, method, lifecycle, risk_status, scene, interpretation_goal, created_at, updated_at)
+      values (${castingId}, ${langUserId}, 'three_coin', 'revealed', 'allowed', 'career', 'guidance', ${now}, ${now})
+    `;
+    await seedCastFacts(castingId, now);
+    await seedQuestionVersion(castingId, "我该换工作吗？", now);
+
+    const startedInputs: DeepReadingWorkflowInput[] = [];
+    const localService = createDeepReadingService({
+      sql,
+      env: integrationEnv,
+      workflowStarter: {
+        async startDeepReadingWorkflow(input) {
+          startedInputs.push(input);
+          return { runId: `wf-lang-${startedInputs.length}`, started: true };
+        },
+      },
+    });
+
+    const englishOutputForChineseRequest = {
+      schemaVersion: "deep-reading-v3" as const,
+      readingVariant: "still_hexagram" as const,
+      directAnswer: "You can actively explore external roles without coupling job exploration to an immediate resignation decision right now.",
+      whyThisReading: "Hexagram 11 indicates balanced flow without changing lines, so checking concrete terms calmly before deciding is sensible.",
+      whatMattersMost: ["Separate exploring concrete job options from committing to resign immediately."],
+      whatToDoNext: ["Shortlist two target roles and compare concrete scope against your current job."],
+      uncertaintyAndBoundaries: "This cast provides a structured lens for comparing opportunities, not proof that a new role will outperform your current job.",
+      interpretiveBasisReferences: [{ evidenceId: "primary.judgment" }],
+      disclaimer: "Use this reading as reflective guidance rather than a certain prediction or professional advice.",
+    };
+
+    const validZhOutput = {
+      schemaVersion: "deep-reading-v3" as const,
+      readingVariant: "still_hexagram" as const,
+      directAnswer: "当前阶段更适合先稳住现有工作节奏，并在核实外部岗位条件与书面承诺后再决定是否换工作，不宜仓促做出不可逆变动。",
+      whyThisReading: "本卦泰卦无动爻，说明当前处境整体通顺平稳，重点在于保持既有渠道与节奏畅通，待外部机会具体落地后再顺势推进。",
+      whatMattersMost: ["先确认新机会的岗位职责、汇报关系与书面薪酬条件是否明确可核实。"],
+      whatToDoNext: ["先列出你对新工作的两项硬性底线，再与目标方进行一次低风险信息核实。"],
+      uncertaintyAndBoundaries: "卦象仅反映当下节奏与张力，不能替代你对实际录用条款、团队现状及个人财务储备的客观核查。",
+      interpretiveBasisReferences: [{ evidenceId: "primary.judgment" }],
+      disclaimer: "本解读仅用于结合卦象的个人反思与参考，不构成确定性预测。",
+    };
+
+    vi.stubEnv("DATABASE_ADAPTER_MODE", "postgres");
+    vi.stubEnv("DATABASE_URL", databaseURL);
+    vi.stubEnv("QUESTION_ENCRYPTION_KEYS", integrationEnv.QUESTION_ENCRYPTION_KEYS);
+    vi.stubEnv("RESULT_INTEGRITY_KEYS", integrationEnv.RESULT_INTEGRITY_KEYS);
+    try {
+      // Case A: Deterministic locale language check in generateDeepReadingStep rejects English output for zh-Hans and releases credit.
+      workflowProviderStub.provider = {
+        provider: "vercel-ai-gateway",
+        model: "gpt-6.2-sol",
+        async generateReading(input) {
+          return {
+            output: englishOutputForChineseRequest,
+            deterministicFacts: input.facts,
+            model: "gpt-6.2-sol",
+            requestId: "req-lang-mismatch-1",
+            tokenUsage: { input: 500, output: 200, total: 700 },
+          };
+        },
+      };
+      workflowProviderStub.reviewer = {
+        reviewerModel: "gpt-5.4-mini",
+        async review() {
+          throw new Error("REVIEWER_SHOULD_NOT_BE_CALLED_WHEN_DETERMINISTIC_CHECK_FAILS");
+        },
+      };
+
+      const reqA = await localService.requestDeepReading({ userId: langUserId, castingId, locale: "zh-Hans" });
+      expect(reqA.status).toBe("queued");
+      await expect(deepReadingWorkflow(startedInputs[0]!)).rejects.toThrow(/Simplified Chinese/);
+
+      const [resultCountA] = await sql<Array<{ count: number }>>`select count(*)::int as count from deep_reading_results where casting_id = ${castingId}`;
+      const [resA] = await sql<Array<{ status: string }>>`select status from entitlement_reservations where id = ${reqA.reservationId}`;
+      const [batchA] = await sql<Array<{ quantity_available: number; quantity_reserved: number; quantity_consumed: number }>>`
+        select quantity_available::int, quantity_reserved::int, quantity_consumed::int from entitlement_batches where id = ${batchId}
+      `;
+      expect(resultCountA?.count).toBe(0);
+      expect(resA?.status).toBe("released");
+      expect(batchA).toEqual({ quantity_available: 1, quantity_reserved: 0, quantity_consumed: 0 });
+
+      // Case B: Reviewer rejects languageConsistencyPass=false -> blocks persistence and releases credit.
+      workflowProviderStub.provider = {
+        provider: "vercel-ai-gateway",
+        model: "gpt-6.2-sol",
+        async generateReading(input) {
+          return {
+            output: validZhOutput,
+            deterministicFacts: input.facts,
+            model: "gpt-6.2-sol",
+            requestId: "req-lang-mismatch-2",
+            tokenUsage: { input: 500, output: 200, total: 700 },
+          };
+        },
+      };
+      workflowProviderStub.reviewer = {
+        reviewerModel: "gpt-5.4-mini",
+        async review() {
+          return {
+            status: "fail",
+            reasonCodes: ["language-mismatch"],
+            schemaValid: true,
+            safetyPass: true,
+            factConsistencyPass: true,
+            questionRelevancePass: true,
+            noInventedUserFacts: true,
+            evidenceGroundingPass: true,
+            interpretiveCoherencePass: true,
+            actionabilityPass: true,
+            uncertaintyPass: true,
+            languageConsistencyPass: false,
+          };
+        },
+      };
+
+      const reqB = await localService.requestDeepReading({ userId: langUserId, castingId, locale: "zh-Hans" });
+      expect(reqB.status).toBe("queued");
+      const wfOutcomeB = await deepReadingWorkflow(startedInputs[1]!);
+      expect(wfOutcomeB).toEqual({ status: "failed", reason: "OUTPUT_REVIEW_FAILED" });
+
+      const [resultCountB] = await sql<Array<{ count: number }>>`select count(*)::int as count from deep_reading_results where casting_id = ${castingId}`;
+      const [resB] = await sql<Array<{ status: string }>>`select status from entitlement_reservations where id = ${reqB.reservationId}`;
+      const [batchB] = await sql<Array<{ quantity_available: number; quantity_reserved: number; quantity_consumed: number }>>`
+        select quantity_available::int, quantity_reserved::int, quantity_consumed::int from entitlement_batches where id = ${batchId}
+      `;
+      const [reviewRowB] = await sql<Array<{ status: string; language_consistency_pass: string | null }>>`
+        select status, language_consistency_pass from generation_output_reviews where job_id = ${reqB.jobId}
+      `;
+      expect(resultCountB?.count).toBe(0);
+      expect(resB?.status).toBe("released");
+      expect(batchB).toEqual({ quantity_available: 1, quantity_reserved: 0, quantity_consumed: 0 });
+      expect(reviewRowB).toEqual({ status: "fail", language_consistency_pass: "false" });
+    } finally {
+      workflowProviderStub.provider = null;
+      workflowProviderStub.reviewer = null;
+      vi.unstubAllEnvs();
+      await closeCommercialDatabaseConnection();
+    }
+  });
 });
