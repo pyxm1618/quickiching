@@ -30,9 +30,31 @@ describe("My Readings page", () => {
     expect(html).toContain("Treading");
     expect(html).toContain("Three-Coin Method");
     expect(html.match(/<a /g)).toHaveLength(2);
-    expect(html).toContain("/readings/result?session=first");
+    expect(html).toContain("/readings/deep?session=first");
+    expect(html).toContain('data-deep-reading-badge="true"');
+    expect(html).toContain("AI Deep Reading");
+    expect(html).toContain("/readings/result?session=second");
     expect(html).not.toContain("/readings/three-coin/result");
     expect(html).not.toMatch(/Preview|Get Deep Reading|View Deep Reading/);
+  });
+  it("routes completed Chinese Deep Readings directly to /zh/readings/deep with the localized badge", async () => {
+    mocks.readings.mockResolvedValue([
+      {
+        id: "zh-deep", question: "是否换工作？", createdAt: new Date("2026-10-28"), method: "three_coin",
+        primaryHexagramNumber: 1, primaryName: "乾", lineValues: [7, 7, 9, 7, 7, 7],
+        movingLinePositions: [3], relatingHexagramNumber: 10, relatingName: "履", hasReading: true,
+      },
+      {
+        id: "zh-free", question: "仅免费起卦", createdAt: new Date("2026-10-27"), method: "three_coin",
+        primaryHexagramNumber: 2, primaryName: "坤", lineValues: [8, 8, 8, 8, 8, 8],
+        movingLinePositions: [], relatingHexagramNumber: null, relatingName: null, hasReading: false,
+      },
+    ]);
+    const html = renderToStaticMarkup(await MyReadingsPage({ zh: true }));
+    expect(html).toContain("/zh/readings/deep?session=zh-deep");
+    expect(html).toContain("AI 深度解读");
+    expect(html).toContain("/zh/readings/result?session=zh-free");
+    expect(html.match(/data-deep-reading-badge="true"/g)).toHaveLength(1);
   });
   it("renders current Mei Hua and Manual history with user-facing method labels", async () => {
     mocks.readings.mockResolvedValue([

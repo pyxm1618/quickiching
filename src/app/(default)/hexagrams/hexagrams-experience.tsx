@@ -332,6 +332,7 @@ export function HexagramsExperience({
                 <React.Fragment key={item.number}>
                   <Link
                     href={href}
+                    prefetch={false}
                     data-seo-inbound-anchor={item.primaryKeyword}
                     className={styles.srOnly}
                     tabIndex={-1}
@@ -369,7 +370,7 @@ export function HexagramsExperience({
         </div>
       </section>
 
-      <Link href={homeHref} data-seo-home-link={homeHref} tabIndex={-1} aria-hidden="true" className={styles.srOnly}>
+      <Link href={homeHref} prefetch={false} data-seo-home-link={homeHref} tabIndex={-1} aria-hidden="true" className={styles.srOnly}>
         {ui.homeText}
       </Link>
     </article>

@@ -27,7 +27,7 @@ export function createWaffoWebhookService(dependencies: {
   repository: Pick<WebhookRepository, "recordVerifiedEvent">;
 }): {
   ingest(rawBody: string, signature: string | null): Promise<{
-    disposition: "accepted";
+    disposition: "accepted" | "ignored";
     duplicate: "delivery" | "event" | null;
     inboxId: string;
   }>;
@@ -51,7 +51,7 @@ export function createWaffoWebhookService(dependencies: {
       }
 
       return {
-        disposition: "accepted",
+        disposition: event.supported ? "accepted" : "ignored",
         duplicate: recorded.duplicate,
         inboxId: recorded.inboxId,
       };

@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ZodError } from "zod";
 
 const mocks = vi.hoisted(() => ({
   capabilityEnabled: true,
   sessionUser: { id: "user-1", email: "user1@example.com" } as { id: string; email: string } | null,
   requestDeepReading: vi.fn(),
   getDeepReadingStatus: vi.fn(),
+  loadEntitlementBalance: vi.fn(),
 }));
 
 vi.mock("@/server/generation/deep-reading-capability", () => ({ isPaidDeepReadingCapabilityEnabled: () => mocks.capabilityEnabled }));
@@ -12,6 +14,7 @@ vi.mock("@/server/generation/deep-reading-composition", () => ({
   createProductionDeepReadingService: async () => ({ requestDeepReading: mocks.requestDeepReading, getDeepReadingStatus: mocks.getDeepReadingStatus }),
 }));
 vi.mock("@/lib/auth/session", () => ({ resolveSession: async () => (mocks.sessionUser ? { user: mocks.sessionUser } : null) }));
+vi.mock("@/server/loaders", () => ({ loadEntitlementBalance: mocks.loadEntitlementBalance }));
 
 import { GET, POST } from "./route";
 
@@ -55,6 +58,7 @@ describe("Paid Deep Reading Route (/api/readings/[castingId]/deep)", () => {
     mocks.sessionUser = { id: "user-1", email: "user1@example.com" };
     mocks.requestDeepReading.mockReset().mockResolvedValue({ jobId: "job-1", reservationId: "res-1", status: "queued" });
     mocks.getDeepReadingStatus.mockReset().mockResolvedValue({ status: "queued" });
+    mocks.loadEntitlementBalance.mockReset().mockResolvedValue({ available: 3, expiringSoon: 0 });
   });
 
   it("returns 413 for an oversized Deep Reading POST body", async () => {
@@ -214,5 +218,42 @@ describe("Paid Deep Reading Route (/api/readings/[castingId]/deep)", () => {
     const res = await GET(getRequest(castingId), { params: Promise.resolve({ castingId }) });
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toMatchObject({ status, availableCredits: 2 });
+  });
+
+  it("rejects non-UUID castingId with 400 before calling the service", async () => {
+    const postRes = await POST(postRequest("not-a-uuid"), { params: Promise.resolve({ castingId: "not-a-uuid" }) });
+    expect(postRes.status).toBe(400);
+    await expect(postRes.json()).resolves.toEqual({ error: "INVALID_CASTING_ID", retryable: false });
+
+    const getRes = await GET(getRequest("not-a-uuid"), { params: Promise.resolve({ castingId: "not-a-uuid" }) });
+    expect(getRes.status).toBe(400);
+    await expect(getRes.json()).resolves.toEqual({ error: "INVALID_CASTING_ID", retryable: false });
+
+    expect(mocks.requestDeepReading).not.toHaveBeenCalled();
+    expect(mocks.getDeepReadingStatus).not.toHaveBeenCalled();
+  });
+
+  it("includes authoritative availableCredits when POST recovers a timed_out job", async () => {
+    mocks.requestDeepReading.mockResolvedValue({
+      jobId: "job-expired",
+      reservationId: "res-expired",
+      status: "timed_out",
+      creditReservationCreated: false,
+    });
+    mocks.loadEntitlementBalance.mockResolvedValue({ available: 4, expiringSoon: 0 });
+
+    const res = await POST(postRequest(castingId), { params: Promise.resolve({ castingId }) });
+    expect(res.status).toBe(202);
+    await expect(res.json()).resolves.toMatchObject({
+      status: "timed_out",
+      availableCredits: 4,
+    });
+  });
+
+  it("maps upstream ZodError to structured 400 instead of 500", async () => {
+    mocks.requestDeepReading.mockRejectedValue(new ZodError([]));
+    const res = await POST(postRequest(castingId), { params: Promise.resolve({ castingId }) });
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toEqual({ error: "INVALID_DEEP_READING_REQUEST", retryable: false });
   });
 });

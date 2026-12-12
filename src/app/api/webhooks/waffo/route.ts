@@ -55,9 +55,12 @@ export async function POST(request: Request): Promise<Response> {
 
     // Checkout can only be enabled when Reconcile is enabled. In that real
     // commercial path, start a durable retry loop immediately after the inbox
-    // record commits. If start is unavailable, return 503 so Waffo safely
+    // record commits. Ignored (unsupported) events do not enqueue an outbox
+    // row and must be acknowledged with 200 without starting a workflow.
+    // If start is unavailable for an accepted event, return 503 so Waffo safely
     // redelivers the already-idempotent event instead of losing processing.
-    if (isReconcileCapabilityEnabled()) {
+    const disposition = result.disposition as "accepted" | "ignored";
+    if (disposition !== "ignored" && isReconcileCapabilityEnabled()) {
       try {
         await startPaymentOutboxWorkflow(result.inboxId);
       } catch {
@@ -65,7 +68,7 @@ export async function POST(request: Request): Promise<Response> {
       }
     }
 
-    return json({ disposition: result.disposition, duplicate: result.duplicate }, 200);
+    return json({ disposition, duplicate: result.duplicate }, 200);
   } catch (error) {
     return failure(error);
   }

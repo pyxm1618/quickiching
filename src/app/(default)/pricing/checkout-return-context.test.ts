@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   CHECKOUT_RETURN_CONTEXT_KEY,
   buildCheckoutReturnContext,
+  clearCheckoutReturnContextFromStorages,
   isCheckoutReturnContextFresh,
   readCheckoutReturnContext,
+  readCheckoutReturnContextFromStorages,
   writeCheckoutReturnContext,
+  writeCheckoutReturnContextToStorages,
 } from "./checkout-return-context";
 
 class StorageStub {
@@ -127,5 +130,30 @@ describe("checkout return context", () => {
 
     expect(readCheckoutReturnContext(storage as unknown as Storage, 2_000_000)).toBeNull();
     expect(storage.getItem(CHECKOUT_RETURN_CONTEXT_KEY)).toBeNull();
+  });
+
+  it("persists across sessionStorage and localStorage, reads fallback from localStorage, and clears both", () => {
+    const session = new StorageStub();
+    const local = new StorageStub();
+    const now = 2_000_000;
+    const context = buildCheckoutReturnContext({
+      returnUrl: "/readings/deep?session=cast-cross-tab",
+      creditsBeforeCheckout: 0,
+      orderId: "order-cross-tab",
+      createdAt: now,
+      expiresAt: now + 60_000,
+    });
+
+    writeCheckoutReturnContextToStorages([session, local], context);
+    expect(session.getItem(CHECKOUT_RETURN_CONTEXT_KEY)).not.toBeNull();
+    expect(local.getItem(CHECKOUT_RETURN_CONTEXT_KEY)).not.toBeNull();
+
+    // Simulate returning in a new tab/mobile app where sessionStorage is empty
+    session.removeItem(CHECKOUT_RETURN_CONTEXT_KEY);
+    expect(readCheckoutReturnContextFromStorages([session, local], now, "order-cross-tab")).toEqual(context);
+
+    clearCheckoutReturnContextFromStorages([session, local]);
+    expect(session.getItem(CHECKOUT_RETURN_CONTEXT_KEY)).toBeNull();
+    expect(local.getItem(CHECKOUT_RETURN_CONTEXT_KEY)).toBeNull();
   });
 });

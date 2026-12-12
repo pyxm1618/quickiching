@@ -1,10 +1,10 @@
 "use client";
 
 import React from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Globe } from "lucide-react";
 import { BrandMark } from "@/components/brand-mark";
-import { UserNavControl } from "@/components/auth/user-nav-control";
 import { SeoRouteGraph } from "@/components/seo-route-graph";
 import { localeSwitchTarget, shellHomeTarget } from "@/navigation/locale-navigation";
 import { useNavigationLocation } from "@/navigation/navigation-location";
@@ -12,6 +12,11 @@ import { HEXAGRAMS_LINK, INFO_LINKS, OTHER_METHOD_LINKS, type DiscoveryLink } fr
 import type { ContentLocale } from "@/i18n/config";
 import type { SurfaceContract } from "@/navigation/surface-contract";
 import styles from "./content-navigation-shell.module.css";
+
+const UserNavControl = dynamic(
+  () => import("@/components/auth/user-nav-control").then((m) => m.UserNavControl),
+  { ssr: false },
+);
 
 /**
  * Shell-owned Content presentation for S04 (Hexagram Detail).

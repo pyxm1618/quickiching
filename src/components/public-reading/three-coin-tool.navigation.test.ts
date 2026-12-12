@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { canRecordSettledThreeCoin, shouldHandoffFreshThreeCoinCompletion } from "./three-coin-tool";
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { canRecordSettledThreeCoin, shouldHandoffFreshThreeCoinCompletion, stopThreeCoinHold } from "./three-coin-tool";
 
 const freshCompleteState = {
   freshCompletion: true,
@@ -60,5 +61,45 @@ describe("ThreeCoinTool visual record boundary", () => {
     expect(canRecordSettledThreeCoin({ motion: "casting", storageBlocked: false, stepCount: 1, revealedCount: 0 })).toBe(false);
     expect(canRecordSettledThreeCoin({ motion: "settled", storageBlocked: true, stepCount: 1, revealedCount: 0 })).toBe(false);
     expect(canRecordSettledThreeCoin({ motion: "settled", storageBlocked: false, stepCount: 1, revealedCount: 1 })).toBe(false);
+  });
+});
+
+describe("ThreeCoinTool keyboard hold blur cleanup", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("stops the 155ms shake sound interval and resets holding state when focus is lost", () => {
+    vi.useFakeTimers();
+    const tick = vi.fn();
+    const holdingRef = { current: true };
+    const ignoreSyntheticClickRef = { current: true };
+    const shakeIntervalRef: { current: ReturnType<typeof setInterval> | null } = {
+      current: globalThis.setInterval(tick, 155) as unknown as ReturnType<typeof setInterval>,
+    };
+
+    vi.advanceTimersByTime(310);
+    expect(tick).toHaveBeenCalledTimes(2);
+
+    const wasHolding = stopThreeCoinHold({
+      holdingRef,
+      shakeIntervalRef,
+      ignoreSyntheticClickRef,
+    });
+
+    expect(wasHolding).toBe(true);
+    expect(holdingRef.current).toBe(false);
+    expect(shakeIntervalRef.current).toBeNull();
+    expect(ignoreSyntheticClickRef.current).toBe(false);
+
+    vi.advanceTimersByTime(1000);
+    expect(tick).toHaveBeenCalledTimes(2);
+  });
+
+  it("wires both button onBlur and window blur fallback to cancel an active keyboard hold", () => {
+    const source = readFileSync(new URL("./three-coin-tool.tsx", import.meta.url), "utf8");
+    expect(source).toContain("onBlur={onHoldBlur}");
+    expect(source).toContain('window.addEventListener("blur", onHoldBlur)');
+    expect(source).toContain('window.removeEventListener("blur", onHoldBlur)');
   });
 });

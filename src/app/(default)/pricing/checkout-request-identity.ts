@@ -9,12 +9,24 @@ export const CHECKOUT_REQUEST_IDENTITY_KEY_PREFIX = "quickiching:checkout-reques
 export const checkoutRequestIdentityStorageKey = (productKey: ProductId) =>
   `${CHECKOUT_REQUEST_IDENTITY_KEY_PREFIX}${productKey}`;
 
-export function checkoutFailurePresentation(status: number, locale: "en" | "zh-Hans" = "en"): {
+export function checkoutFailurePresentation(
+  status: number,
+  locale: "en" | "zh-Hans" = "en",
+  options?: { retryable?: boolean },
+): {
   kind: "conflict" | "rate_limited" | "unavailable";
   message: string;
 } {
   const isZh = locale === "zh-Hans";
   if (status === 409) {
+    if (options?.retryable === false) {
+      return {
+        kind: "conflict",
+        message: isZh
+          ? "该笔支付会话已结束或已过期，请直接再次点击按钮发起新的支付。"
+          : "This checkout session is no longer active. Click again to start a new checkout.",
+      };
+    }
     return {
       kind: "conflict",
       message: isZh

@@ -1,3 +1,4 @@
+import { getWorkflowMetadata } from "workflow";
 import {
   claimJobLeaseStep,
   generateDeepReadingStep,
@@ -20,6 +21,12 @@ export async function deepReadingWorkflow(input: DeepReadingWorkflowInput) {
   "use workflow";
 
   let activeLeaseToken = "";
+  let workflowRunId: string | undefined;
+  try {
+    workflowRunId = getWorkflowMetadata()?.workflowRunId;
+  } catch {
+    workflowRunId = undefined;
+  }
 
   try {
     // Step 1: Claim lease and fetch snapshot
@@ -28,6 +35,7 @@ export async function deepReadingWorkflow(input: DeepReadingWorkflowInput) {
       jobId: input.jobId,
       idempotencyKey: input.idempotencyKey,
       generationEpoch: input.generationEpoch,
+      ...(workflowRunId ? { workflowRunId } : {}),
     });
     activeLeaseToken = leaseToken;
 

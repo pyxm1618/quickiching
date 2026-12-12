@@ -153,6 +153,7 @@ export const COMMERCIAL_CAPABILITY_DEPENDENCY_MATRIX: CommercialCapabilityDefini
       { name: "BETTER_AUTH_SECRET", format: "secret" },
       { name: "AI_MODEL_DEEP_READING", format: "nonBlank" },
       { name: "AI_MAX_OUTPUT_TOKENS", format: "positiveInteger" },
+      { name: "AI_MAX_REVIEW_OUTPUT_TOKENS", format: "positiveInteger" },
       ...keyRequirements,
     ],
   },
@@ -493,6 +494,15 @@ function createBlockedStatus(
     invalidDependencies: [],
     blockedDependencies,
   };
+}
+
+export function isProductionCapabilityRuntime(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if (env.APP_ENV === "production" || env.VERCEL_ENV === "production") return true;
+  if (env.NODE_ENV !== "production") return false;
+  if (env.AUTH_BROWSER_FIXTURE === "1") return false;
+  return true;
 }
 
 export function resolveCommercialCapabilities(

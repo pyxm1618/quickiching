@@ -125,4 +125,27 @@ describe("Magic Link email transport", () => {
     vi.unstubAllEnvs();
   });
 
+  it("sends a localized Simplified Chinese email when callbackURL targets /zh routes", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const transport = createMagicLinkEmailTransport(send);
+    const zhUrl = "https://www.quickiching.com/api/auth/magic-link/verify?token=zh-token&callbackURL=%2Fzh%2Fpricing";
+
+    await transport.sendMagicLink({
+      email: "zh-user@example.com",
+      url: zhUrl,
+      token: "zh-token",
+    });
+
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      to: ["zh-user@example.com"],
+      subject: "你的 Quick I Ching 登录链接",
+    }));
+    const message = send.mock.calls[0]![0]!;
+    expect(message.text).toContain("登录 Quick I Ching");
+    expect(message.text).toContain("https://www.quickiching.com/zh");
+    expect(message.html).toContain('<html lang="zh-Hans">');
+    expect(message.html).toContain("登录你的账户");
+    expect(message.html).toContain("https://www.quickiching.com/zh");
+  });
+
 });

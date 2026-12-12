@@ -21,9 +21,15 @@ function parseOrigin(baseURL: string): string {
   return parsed.origin;
 }
 
-export function validateAuthCallbackURL(candidate: string | undefined, baseURL: string): string {
+export function validateAuthCallbackURL(
+  candidate: string | undefined,
+  baseURL: string,
+  defaultPath = "/",
+): string {
   const origin = parseOrigin(baseURL);
-  if (candidate === undefined || candidate.trim() === "") return "/";
+  if (candidate === undefined || candidate.trim() === "") {
+    return defaultPath === "/" ? "/" : validateAuthCallbackURL(defaultPath, baseURL, "/");
+  }
   if (candidate.trim() !== candidate || candidate.length > 2048) throw new Error("AUTH_CALLBACK_INVALID");
   if (candidate.includes("\\") || /%(?:25)*(?:5c)/i.test(candidate)) throw new Error("AUTH_CALLBACK_INVALID");
 

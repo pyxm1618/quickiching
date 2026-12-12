@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import dynamic from "next/dynamic";
+import { LoaderCircle } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildHexagramResult } from "@/domain/casting/hexagrams/compute";
 import { buildPublicReading } from "@/domain/public-reading/reading";
@@ -65,6 +66,7 @@ export type ReadingResultClientProps = {
     lineValuesBottomUp: number[] | null;
     deepReadingViewModel?: AiDeepReadingViewModel | null;
     deepReadingContext?: DeepReadingPresentationContext | null;
+    activeJobStatus?: "queued" | "running" | null;
     owns: boolean;
   } | null;
 };
@@ -92,6 +94,9 @@ export function initialReadingResultState({
 type DeepStatus = "idle" | "generating" | "completed" | "failed";
 type PersistenceStatus = "idle" | "saving" | "saved" | "error";
 export type ResultRevealGate = "auth-required" | "saving" | "save-error" | "reveal";
+
+const MAX_DEEP_POLL_DURATION_MS = 6 * 60 * 1000;
+const MAX_CONSECUTIVE_POLL_ERRORS = 6;
 
 export function getResultRevealGate(input: {
   pageMode: "free" | "deep";
@@ -198,17 +203,27 @@ export function ReadingResultClient({
   const [user] = useState<{ id: string; email: string } | null>(initialUser);
   const [credits, setCredits] = useState<number>(initialCredits);
   const ownedInitialCastingView = initialCastingView?.owns ? initialCastingView : null;
-  const [deepStatus, setDeepStatus] = useState<DeepStatus>(ownedInitialCastingView?.deepReadingViewModel ? "completed" : "idle");
+  const initialActiveJob = ownedInitialCastingView?.activeJobStatus === "queued"
+    || ownedInitialCastingView?.activeJobStatus === "running";
+  const [deepStatus, setDeepStatus] = useState<DeepStatus>(
+    ownedInitialCastingView?.deepReadingViewModel
+      ? "completed"
+      : initialActiveJob
+        ? "generating"
+        : "idle",
+  );
   const [deepViewModel, setDeepViewModel] = useState<AiDeepReadingViewModel | null>(ownedInitialCastingView?.deepReadingViewModel ?? null);
   const [deepContext, setDeepContext] = useState<DeepReadingPresentationContext | null>(ownedInitialCastingView?.deepReadingContext ?? null);
   const reservedCreditCastingRef = useRef<string | null>(null);
+  const unlockInFlightRef = useRef(false);
+  const [submittingDeep, setSubmittingDeep] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const deepRisk = useMemo(() => evaluateRisk(deepContext?.question ?? (state.kind === "ready" ? state.question ?? "" : "")), [state, deepContext]);
   const deepRiskBlocked = deepRisk.status !== "allowed";
   const deepRiskMessage = deepRisk.status === "emergency_blocked"
     ? t("Deep Reading cannot handle an immediate safety crisis. If there is immediate danger, contact local emergency services now. In the U.S., call or text 988 for crisis support, or call 911 for immediate emergency help.", "深度解读无法处理紧急安全危机。如果存在即时危险，请立即联系当地紧急服务。在美国，可拨打或短信联系 988 获取危机支持；如需紧急救援请拨打 911。")
     : deepRisk.status === "needs_clarification"
-      ? t("Deep Reading needs a clearer locked question before it can continue. Make the request more specific, then try again.", "深度解读需要更明确的锁定的问题后才能继续。请把请求说明得更具体，再重试。")
+      ? t("Deep Reading needs a clearer locked question before it can continue. Because this cast's question is locked and cannot be edited, start a new reading with a more specific question.", "深度解读需要更明确的锁定问题后才能继续。由于本次起卦的问题已锁定无法修改，请重新起卦并把问题表述得更具体。")
       : t("This question needs qualified professional support. Deep Reading is unavailable for this request; consult a qualified professional for medical, legal, or investment decisions.", "这个问题需要合格专业人士支持，本次无法提供深度解读。涉及医疗、法律或投资决策，请咨询相应的合格专业人士。");
   const resultReading = useMemo(() => {
     if (state.kind !== "ready") return null;
@@ -365,6 +380,7 @@ export function ReadingResultClient({
   const startPolling = useCallback((targetCastingId: string) => {
     stopPolling();
     const runId = pollRunRef.current;
+    const startedAt = Date.now();
     let transientFailures = 0;
 
     const schedule = (delay: number) => {
@@ -375,6 +391,13 @@ export function ReadingResultClient({
     const poll = async () => {
       pollTimerRef.current = null;
       if (runId !== pollRunRef.current) return;
+      if (Date.now() - startedAt >= MAX_DEEP_POLL_DURATION_MS) {
+        setDeepStatus("failed");
+        setActionError(zh
+          ? "生成等待已超过 6 分钟。你可以刷新页面检查进度，或稍后在「我的解读」中查看。"
+          : "Generation has taken longer than 6 minutes. Refresh to check progress, or check back later in My Readings.");
+        return;
+      }
       if (document.visibilityState === "hidden") {
         schedule(5000);
         return;
@@ -389,8 +412,31 @@ export function ReadingResultClient({
       try {
         const res = await fetch(`/api/readings/${targetCastingId}/deep`);
         if (runId !== pollRunRef.current) return;
+        if (res.status === 401) {
+          terminal = true;
+          stopPolling();
+          window.location.assign(zh
+            ? "/zh/signin?callbackURL=" + encodeURIComponent(currentBrowserReturnPath())
+            : buildResultSigninHref(currentBrowserReturnPath()));
+          return;
+        }
+        if (res.status === 404) {
+          terminal = true;
+          setDeepStatus("failed");
+          setActionError(zh
+            ? "未找到该条解读记录，请返回「我的解读」确认。"
+            : "This reading could not be found. Please check My Readings.");
+          return;
+        }
         if (!res.ok) {
           transientFailures += 1;
+          if (transientFailures >= MAX_CONSECUTIVE_POLL_ERRORS) {
+            terminal = true;
+            setDeepStatus("failed");
+            setActionError(zh
+              ? "暂时无法获取生成进度，请刷新页面或稍后在「我的解读」中查看。"
+              : "Unable to check reading progress right now. Please refresh or check My Readings later.");
+          }
           return;
         }
         transientFailures = 0;
@@ -414,6 +460,12 @@ export function ReadingResultClient({
           if (reservedCreditCastingRef.current === targetCastingId) {
             reservedCreditCastingRef.current = null;
           }
+        } else if (data.status === "not_started") {
+          terminal = true;
+          setDeepStatus("idle");
+          setActionError(zh
+            ? "当前没有进行中的深度解读任务，你可以重新发起生成。"
+            : "No active deep reading generation was found. You can start it again.");
         } else if (data.status === "failed" || data.status === "timed_out") {
           terminal = true;
           const creditReconciliation = getTerminalCreditReconciliation(
@@ -435,6 +487,13 @@ export function ReadingResultClient({
         }
       } catch {
         transientFailures += 1;
+        if (transientFailures >= MAX_CONSECUTIVE_POLL_ERRORS) {
+          terminal = true;
+          setDeepStatus("failed");
+          setActionError(zh
+            ? "网络连接连续失败，已停止自动检查。请刷新页面或稍后在「我的解读」中查看。"
+            : "Connection failed repeatedly. Refresh the page or check My Readings later.");
+        }
       } finally {
         pollInFlightRef.current = false;
         if (!terminal && runId === pollRunRef.current) {
@@ -567,11 +626,34 @@ export function ReadingResultClient({
     const activeId = castingId;
     if (!activeId || !user || pageMode !== "deep") return;
 
+    // SSR already supplied the verified completed report for this casting; skip redundant GET.
+    if (
+      ownedInitialCastingView?.castingId === activeId
+      && ownedInitialCastingView.deepReadingViewModel
+    ) {
+      return;
+    }
+
+    // SSR detected an active generation job; resume polling immediately without flashing idle/credits.
+    if (
+      ownedInitialCastingView?.castingId === activeId
+      && (ownedInitialCastingView.activeJobStatus === "queued" || ownedInitialCastingView.activeJobStatus === "running")
+    ) {
+      setDeepStatus("generating");
+      startPolling(activeId);
+      return;
+    }
+
     let active = true;
 
     async function checkDeepStatus() {
       try {
         const res = await fetch(`/api/readings/${activeId}/deep`);
+        if (!active) return;
+        if (res.status === 401) {
+          window.location.assign(resultSigninHref());
+          return;
+        }
         if (!res.ok) return;
         const data = await res.json() as DeepReadingStatusPayload;
         if (!active) return;
@@ -618,6 +700,7 @@ export function ReadingResultClient({
 
   async function handleUnlockDeepReading() {
     if (state.kind !== "ready") return;
+    if (unlockInFlightRef.current || deepStatus === "generating") return;
     setActionError(null);
     if (deepRiskBlocked) return;
 
@@ -626,12 +709,15 @@ export function ReadingResultClient({
       return;
     }
 
-    const activeCastingId = await persistCurrentReading(true);
-    if (!activeCastingId) return;
-
-    setDeepStatus("generating");
+    unlockInFlightRef.current = true;
+    setSubmittingDeep(true);
 
     try {
+      const activeCastingId = await persistCurrentReading(true);
+      if (!activeCastingId) return;
+
+      setDeepStatus("generating");
+
       const res = await fetch(`/api/readings/${activeCastingId}/deep`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -639,6 +725,7 @@ export function ReadingResultClient({
       });
 
       if (res.status === 402) {
+        setCredits(0);
         setDeepStatus("idle");
         setActionError(t("You have no available reading credits. Choose a pack to continue.", "当前没有可用解读次数，请先选择次数包。"));
         return;
@@ -654,7 +741,7 @@ export function ReadingResultClient({
         const error = await res.json().catch(() => ({})) as { error?: string };
         setDeepStatus(error.error === "RISK_PROHIBITED" || error.error === "RISK_NEEDS_CLARIFICATION" ? "idle" : "failed");
         const message = error.error === "RISK_NEEDS_CLARIFICATION"
-          ? t("Clarify the locked question before requesting Deep Reading. No credit was reserved.", "请先把锁定的问题说明得更明确，再请求深度解读；本次未预留次数。")
+          ? t("This cast's locked question needs more clarity before Deep Reading can run. Start a new reading with a more specific question. No credit was reserved.", "本次起卦锁定的问题还不够明确，无法继续深度解读。由于已锁定问题不可修改，请重新起卦并把问题表述得更具体；本次未预留次数。")
           : error.error === "RISK_PROHIBITED"
             ? t("This question needs qualified professional support, so generation was blocked and no credit was reserved.", "这个问题需要合格专业人士支持，因此系统已阻止生成，未预留次数。")
             : t("The request could not start. Check the saved status before retrying.", "暂时无法发起请求；重试前请先检查已保存状态。");
@@ -680,6 +767,18 @@ export function ReadingResultClient({
         setDeepStatus("failed");
         setActionError(t("The saved report format is invalid. Contact support.", "已保存的报告格式无效，请联系支持。"));
       } else if (data.status === "timed_out") {
+        const creditReconciliation = getTerminalCreditReconciliation(
+          data.status,
+          data.availableCredits,
+          reservedCreditCastingRef.current,
+          activeCastingId,
+        );
+        if (creditReconciliation.authoritativeCredits !== null) {
+          setCredits(creditReconciliation.authoritativeCredits);
+        }
+        if (creditReconciliation.clearReservationRef) {
+          reservedCreditCastingRef.current = null;
+        }
         setDeepStatus("failed");
         setActionError(t("The previous generation timed out and its reserved credit was released. You may retry.", "上一次生成已超时，预留次数已释放；你可以重试。"));
       } else {
@@ -688,6 +787,9 @@ export function ReadingResultClient({
     } catch {
       setDeepStatus("idle");
       setActionError(t("The network request was interrupted. Check the saved status before retrying to avoid duplicate work.", "网络请求中断。请先检查已保存状态，再重试以避免重复任务。"));
+    } finally {
+      unlockInFlightRef.current = false;
+      setSubmittingDeep(false);
     }
   }
 
@@ -850,8 +952,12 @@ export function ReadingResultClient({
       locale={locale}
       freeHref={freeHref}
     >
-      {deepStatus === "generating" ? <div role="status" data-deep-reading-state="generating">
-        {t("Reading your locked question and this cast…", "正在解读你锁定的问题与本次卦象…")}
+      {deepStatus === "generating" ? <div role="status" aria-live="polite" data-deep-reading-state="generating" className="flex flex-col items-center gap-3 py-2 text-center">
+        <LoaderCircle className="h-6 w-6 animate-spin text-[var(--gold,#ebb255)]" aria-hidden="true" />
+        <p>{t("Reading your locked question and this cast…", "正在解读你锁定的问题与本次卦象…")}</p>
+        <p className="text-sm opacity-80">
+          {t("You can stay on this page while it finishes, or check back later in My Readings.", "你可以留在此页等待，或稍后在「我的解读」中查看。")}
+        </p>
       </div> : deepRiskBlocked ? <div role="status" data-deep-reading-blocked="risk">{deepRiskMessage}</div>
       : !deepQuestion.trim() ? <p data-deep-reading-blocked="missing-question">{t("This historical cast has no locked question. Start a new cast with a question to use Deep Reading.", "这次历史起卦没有锁定的问题。如需深度解读，请带着问题重新起卦。")}</p>
       : credits <= 0 ? <DeepReadingNeedCredits
@@ -863,7 +969,7 @@ export function ReadingResultClient({
         relatingHexagram={resultReading!.relatingHexagram}
         onOpenPricing={handleOpenPricing}
       /> : <div>
-        <button type="button" onClick={handleUnlockDeepReading} className="mystic-button" data-start-deep-reading>{deepStatus === "failed" ? t("Retry this reading", "重试本次解读") : t("Get My Deep Reading", "获取我的深度解读")}</button>
+        <button type="button" onClick={handleUnlockDeepReading} disabled={submittingDeep} className="mystic-button" data-start-deep-reading>{deepStatus === "failed" ? t("Retry this reading", "重试本次解读") : t("Get My Deep Reading", "获取我的深度解读")}</button>
         <p>{t(`${credits} credits available. One reserved per generation; released on failure.`, `可用 ${credits} 次；每次生成预留 1 次，失败释放。`)}</p>
       </div>}
       {actionError ? <p role="alert">{actionError}</p> : null}

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildDeepReadingPrompt, assertAiSdkAdapterConfigured } from "./ai-sdk-provider";
+import {
+  buildDeepReadingPrompt,
+  assertAiSdkAdapterConfigured,
+  resolveModelRouting,
+} from "./ai-sdk-provider";
 import type { ProviderInput } from "./types";
 
 const input: ProviderInput = {
@@ -83,7 +87,33 @@ describe("paid Deep Reading AI adapter", () => {
   });
 
   it("fails closed when the immutable context bundle is absent", () => {
-    expect(buildDeepReadingPrompt({ ...input, locale: "zh-Hans" }).system).toContain("Simplified Chinese");
+    const enPrompt = buildDeepReadingPrompt({ ...input, locale: "en" });
+    expect(enPrompt.system).toContain("at least 80 characters");
+    expect(enPrompt.system).toContain("at least 20 characters");
+    const zhPrompt = buildDeepReadingPrompt({ ...input, locale: "zh-Hans" });
+    expect(zhPrompt.system).toContain("Simplified Chinese");
+    expect(zhPrompt.system).toContain("at least 40 Chinese characters");
+    const parsedZhUser = JSON.parse(zhPrompt.user);
+    expect(parsedZhUser.requiredSchema.disclaimer.length).toBeGreaterThanOrEqual(10);
+    expect(parsedZhUser.requiredSchema.disclaimer).toContain("仅用于");
+    // Compacted knowledge bundle avoids duplicating evidence text under primary.interpretation
+    expect(parsedZhUser.authoritativeKnowledgeBundle.primary.interpretation).toBeUndefined();
+    expect(parsedZhUser.authoritativeKnowledgeBundle.evidence).toEqual(input.knowledge?.evidence);
     expect(() => buildDeepReadingPrompt({ ...input, knowledge: undefined })).toThrow("DEEP_READING_CONTEXT_UNAVAILABLE");
+  });
+
+  it("preserves provider-prefixed model names for Vercel AI Gateway and normalizes only direct DeepSeek/OpenAI-compatible endpoints", () => {
+    expect(resolveModelRouting("deepseek/deepseek-v3", "https://ai-gateway.vercel.sh/v3/ai")).toEqual({
+      mode: "vercel-ai-gateway",
+      effectiveModel: "deepseek/deepseek-v3",
+    });
+    expect(resolveModelRouting("deepseek/deepseek-v3", "https://api.deepseek.com/v1")).toEqual({
+      mode: "openai-compatible",
+      effectiveModel: "deepseek-chat",
+    });
+    expect(resolveModelRouting("deepseek-reasoner", "https://api.deepseek.com/v1")).toEqual({
+      mode: "openai-compatible",
+      effectiveModel: "deepseek-reasoner",
+    });
   });
 });

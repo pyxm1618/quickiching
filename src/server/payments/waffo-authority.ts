@@ -12,6 +12,7 @@ const PAYMENT_QUERY_LIMIT = 100;
 const REFUND_TICKET_QUERY_LIMIT = 20;
 const REFUND_QUERY_LIMIT = 2;
 const READ_TIMEOUT_MS = 5_000;
+const WRITE_TIMEOUT_MS = 10_000;
 const REFUND_CREATE_PATH = "/v1/actions/refund-ticket/create-ticket";
 
 class ProviderContractError extends Error {}
@@ -38,6 +39,7 @@ type WaffoAuthorityConfig = {
   privateKey: string;
   storeId: string;
   fetch?: typeof fetch;
+  writeTimeoutMs?: number;
 };
 
 type ClientFactory = (requestFetch?: typeof fetch) => ClientLike;
@@ -147,17 +149,22 @@ function isDefiniteProviderRejection(error: unknown): error is WaffoPancakeError
 function scopedFetch(
   baseFetch: typeof fetch,
   inputSignal?: AbortSignal,
+  timeoutMs = READ_TIMEOUT_MS,
+  timeoutMessage = "Waffo authoritative read timed out",
 ): { fetch: typeof fetch; cleanup: () => void } {
   const controller = new AbortController();
   const forwardAbort = () => controller.abort(inputSignal?.reason ?? new DOMException("aborted", "AbortError"));
   if (inputSignal?.aborted) forwardAbort();
   else inputSignal?.addEventListener("abort", forwardAbort, { once: true });
   const timeout = setTimeout(
-    () => controller.abort(new DOMException("Waffo authoritative read timed out", "TimeoutError")),
-    READ_TIMEOUT_MS,
+    () => controller.abort(new DOMException(timeoutMessage, "TimeoutError")),
+    timeoutMs,
   );
   return {
-    fetch: (request, init) => baseFetch(request, { ...init, signal: controller.signal }),
+    fetch: (request, init) => {
+      const signal = init?.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal;
+      return baseFetch(request, { ...init, signal });
+    },
     cleanup() {
       clearTimeout(timeout);
       inputSignal?.removeEventListener("abort", forwardAbort);
@@ -291,6 +298,7 @@ export function createWaffoAuthority(
     let client: ClientLike;
     let body: CreateRefundTicketParams;
     let refundFetchStarted = false;
+    let writeScoped: { fetch: typeof fetch; cleanup: () => void } | null = null;
     try {
       exactEnvironment(config, input);
       const authoritative = await getPayment({
@@ -308,7 +316,15 @@ export function createWaffoAuthority(
       }
       client = createClient((request, init) => {
         refundFetchStarted = true;
-        return baseFetch(request, init);
+        if (!writeScoped) {
+          writeScoped = scopedFetch(
+            baseFetch,
+            undefined,
+            config.writeTimeoutMs ?? WRITE_TIMEOUT_MS,
+            "Waffo refund write timed out",
+          );
+        }
+        return writeScoped.fetch(request, init);
       });
       body = {
         paymentId: input.providerPaymentId,
@@ -348,6 +364,8 @@ export function createWaffoAuthority(
         throw new RefundWriteRejectedError("REFUND_PROVIDER_REJECTED", error.status);
       }
       throw error;
+    } finally {
+      (writeScoped as { cleanup: () => void } | null)?.cleanup();
     }
 
     // Everything below occurs after the refund endpoint may have accepted the

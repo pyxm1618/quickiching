@@ -293,4 +293,30 @@ describe("QuestionFirst component question freeze regressions", () => {
     expect(html).not.toContain('id="test-manual-formal-ui-active-question"');
   });
 
+  it("exposes unfreezeCoreQuestion on QuestionContext to unlock the question card after restarting casting", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    let exposedContext: ReturnType<typeof useQuestionFirstContext>;
+    function Capture() {
+      exposedContext = useQuestionFirstContext();
+      return null;
+    }
+
+    renderToStaticMarkup(
+      <QuestionFirst
+        storageKey="test-unfreeze-reading"
+        initialSession={{
+          started: true,
+          question: "Should I restart?",
+          coreQuestionAtCast: "Should I restart?",
+          coreQuestionFrozenAtCast: true,
+        }}
+      >
+        <Capture />
+      </QuestionFirst>,
+    );
+
+    expect(exposedContext?.coreQuestionFrozenAtCast).toBe(true);
+    expect(typeof exposedContext?.unfreezeCoreQuestion).toBe("function");
+  });
+
 });

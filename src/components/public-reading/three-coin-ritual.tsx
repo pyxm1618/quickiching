@@ -8,6 +8,7 @@ import { normalizePublicQuestion, PUBLIC_QUESTION_MAX_CODE_POINTS } from "@/doma
 import { EN_UI_DICTIONARY } from "@/i18n/dictionaries/en";
 import type { UiDictionary } from "@/i18n/dictionaries/types";
 import { useDeclareThreeCoinStage } from "@/navigation/navigation-surface-context";
+import { clearCompletedReadingForRestart } from "@/lib/completed-public-reading";
 import {
   clearThreeCoinReading,
   patchThreeCoinQuestionSession,
@@ -57,6 +58,21 @@ export function useThreeCoinRitualContext(): ThreeCoinRitualContextValue {
   const context = useContext(ThreeCoinRitualContext);
   if (!context) throw new Error("THREE_COIN_RITUAL_CONTEXT_REQUIRED");
   return context;
+}
+
+export function discardUnresumedThreeCoinSession(
+  resumeState: ReadingResumeState,
+  resumeRequested: boolean,
+  zh: boolean,
+): boolean {
+  if (resumeState.kind === "none" || resumeRequested) return false;
+  clearLiveFlowRegistration();
+  if (resumeState.kind === "sealed") {
+    clearCompletedReadingForRestart("three-coin", zh, resumeState.readingId);
+    return true;
+  }
+  clearThreeCoinReading();
+  return true;
 }
 
 export function ThreeCoinRitual({
@@ -205,9 +221,9 @@ export function ThreeCoinRitual({
   }
 
   function discardUnresumedPartial(): boolean {
-    if (resumeState.kind !== "partial" || resumeRequested) return true;
+    if (resumeState.kind === "none" || resumeRequested) return true;
     try {
-      clearThreeCoinReading();
+      discardUnresumedThreeCoinSession(resumeState, resumeRequested, zh);
     } catch {
       setError(dictionary.questionFirst.saveError);
       return false;

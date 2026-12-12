@@ -4,7 +4,7 @@ import { captcha, magicLink } from "better-auth/plugins";
 import { nextCookies, toNextJsHandler } from "better-auth/next-js";
 import { authSchema } from "@/server/db/auth-schema";
 import { getAuthDatabaseConnection, type AuthDatabase } from "@/server/db/client";
-import { resolveCommercialCapabilities } from "@/server/capabilities";
+import { isProductionCapabilityRuntime, resolveCommercialCapabilities } from "@/server/capabilities";
 import {
   createBrowserGateMagicLinkCaptureTransport,
   createResendMagicLinkTransport,
@@ -164,7 +164,9 @@ let cachedAuth: AuthInstance | undefined;
 export function getAuth(env: RuntimeEnv = process.env): AuthInstance {
   if (!isAuthCapabilityEnabled(env)) throw new Error("AUTH_DISABLED");
   if (cachedAuth) return cachedAuth;
-  const capabilities = resolveCommercialCapabilities(env);
+  const capabilities = resolveCommercialCapabilities(env, {
+    production: isProductionCapabilityRuntime(env),
+  });
   if (!capabilities.capabilities.auth.enabled) throw new Error("AUTH_DISABLED");
   const { db } = getAuthDatabaseConnection(required(env, "DATABASE_URL"));
   cachedAuth = betterAuth(buildAuthOptions(db, env));

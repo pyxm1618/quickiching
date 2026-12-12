@@ -32,6 +32,7 @@ export type CastingView = {
   } | null;
   preview: { status: string; relevanceStatement: string | null } | null;
   reading: { status: string; report: Record<string, unknown> | null; id: string | null; snapshot: StoredDeepReadingContextSnapshot | null } | null;
+  activeJobStatus?: "queued" | "running" | null;
   steps: { stepKind: string; lineIndex: number; changeIndex: number | null; lineValue: number | null }[];
   clocks: { castingExpired: boolean; revealExpired: boolean };
 };
@@ -65,6 +66,7 @@ export async function loadCastingView(castingId: string): Promise<CastingView | 
         r.line_values, r.primary_hexagram_number, r.moving_line_positions,
         r.relating_hexagram_number, r.algorithm_version, r.classic_mapping_version, r.method_calculation,
         d.job_id as reading_job_id, d.output as reading_output,
+        aj.status as active_job_status,
         ds.ciphertext as snapshot_ciphertext, ds.iv as snapshot_iv, ds.auth_tag as snapshot_auth_tag,
         ds.encryption_key_version as snapshot_encryption_key_version, ds.snapshot_hash
       from casting_sessions c
@@ -76,6 +78,14 @@ export async function loadCastingView(castingId: string): Promise<CastingView | 
       ) q on true
       left join cast_results r on r.casting_id = c.id
       left join deep_reading_results d on d.casting_id = c.id
+      left join lateral (
+        select status from generation_jobs
+        where casting_id = c.id
+          and kind = 'deep_reading'
+          and status in ('queued', 'running')
+        order by created_at desc
+        limit 1
+      ) aj on true
       left join deep_reading_context_snapshots ds on ds.casting_id = c.id
       where c.id = ${castingId} and c.deleted_at is null
       limit 1
@@ -123,6 +133,10 @@ export async function loadCastingView(castingId: string): Promise<CastingView | 
     const reading = row.reading_output != null
       ? { status: "completed", report: row.reading_output, id: String(row.reading_job_id ?? ""), snapshot: completedSnapshot }
       : null;
+    const activeJobStatus: "queued" | "running" | null = reading === null
+      && (row.active_job_status === "queued" || row.active_job_status === "running")
+      ? row.active_job_status
+      : null;
 
     const session: CastingView["session"] = {
       id: String(row.id),
@@ -158,6 +172,7 @@ export async function loadCastingView(castingId: string): Promise<CastingView | 
       result,
       preview: null,
       reading,
+      activeJobStatus,
       steps: lineVals.map((v, i) => ({
         stepKind: "coin",
         lineIndex: i,
@@ -205,6 +220,9 @@ export async function loadCastingView(castingId: string): Promise<CastingView | 
     preview: preview ? { status: preview.status, relevanceStatement: preview.relevanceStatement } : null,
     reading: reading
       ? { status: reading.status, report: reading.report, id: reading.id, snapshot: null }
+      : null,
+    activeJobStatus: reading && (reading.status === "generating" || reading.status === "reserved" || reading.status === "validating")
+      ? "running"
       : null,
     steps,
     clocks,
@@ -297,9 +315,27 @@ export async function loadMyReadings(
       }
       const castFacts = historicalSnapshot?.facts ?? buildHexagramResult({ lineValuesBottomUp: lineValues, method: "three_coin" });
       const relatingNum = castFacts.relatingHexagramNumber;
+      let question: string | null = null;
+      if (historicalSnapshot) {
+        question = historicalSnapshot.coreQuestionAtCast;
+      } else if (r.question_version_id != null) {
+        try {
+          question = decryptQuestionForGeneration(r);
+        } catch (error) {
+          // Isolate a single unreadable/corrupted entry without failing the owner's entire list
+          // or disguising a decryption failure as an untitled reading.
+          if (error instanceof Error && [
+            "QUESTION_DECRYPT_FAILED",
+            "QUESTION_KEY_UNAVAILABLE",
+          ].includes(error.message)) {
+            return [];
+          }
+          throw error;
+        }
+      }
       return [{
         id: String(r.id),
-        question: historicalSnapshot?.coreQuestionAtCast ?? (r.question_version_id == null ? null : decryptQuestionForGeneration(r)),
+        question,
         method: String(r.method),
         scene: String(r.scene),
         lifecycle: String(r.lifecycle),

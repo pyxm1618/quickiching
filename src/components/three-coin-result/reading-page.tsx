@@ -1,6 +1,5 @@
 import "@/components/public-reading/ritual.css";
 import React from "react";
-import { visualRuntimeAssets } from "@/lib/visual-runtime-assets";
 import { getCurrentUser } from "@/lib/auth/session";
 import { loadCastingView, loadEntitlementBalance } from "@/server/loaders";
 import { ReadingResultClient } from "@/components/reading-result/reading-result-client";
@@ -64,6 +63,7 @@ export async function ReadingPage({ searchParams, locale = "en", pageMode = "fre
       context: castingView.context, lineValuesBottomUp: result?.lineValues ?? null,
       deepReadingViewModel: initialDeepReadingViewModel,
       deepReadingContext: initialDeepReadingContext,
+      activeJobStatus: castingView.activeJobStatus ?? null,
       owns: castingView.owns,
     } : null} />;
 
@@ -71,16 +71,12 @@ export async function ReadingPage({ searchParams, locale = "en", pageMode = "fre
 
   const hasDurableInitialResult = Boolean(castingView?.owns && result);
   return <div data-realm="chamber" className="ritual-result-scene">
-    {hasDurableInitialResult ? (
+    {!hasDurableInitialResult ? (
       <>
-        <link rel="preload" as="image" href={visualRuntimeAssets.resultDesktop} media="(min-width:801px)" fetchPriority="high" />
-        <link rel="preload" as="image" href={visualRuntimeAssets.resultMobile} media="(max-width:800px)" fetchPriority="high" />
-        <link rel="preload" as="image" href="/navigation/scroll-64-hexagrams-no-text.webp" media="(max-width:800px)" />
+        <link rel="preload" as="image" href="/result-choice/primary-stone.avif" fetchPriority="high" />
+        <div className="ritual-room" aria-hidden="true" />
       </>
-    ) : (
-      <link rel="preload" as="image" href="/result-choice/primary-stone.avif" fetchPriority="high" />
-    )}
-    <div className="ritual-room" aria-hidden="true" />
+    ) : null}
     {client}
   </div>;
 }

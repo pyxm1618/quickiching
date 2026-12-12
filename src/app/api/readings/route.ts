@@ -179,7 +179,12 @@ export async function POST(request: Request): Promise<Response> {
     return new Response("Forbidden", { status: 403, headers: headers() });
   }
 
-  const session = await resolveSession(request.headers);
+  let session: Awaited<ReturnType<typeof resolveSession>>;
+  try {
+    session = await resolveSession(request.headers, { allowUnavailable: false });
+  } catch {
+    return json({ error: "AUTH_UNAVAILABLE" }, 503);
+  }
   if (!session?.user?.id) {
     return new Response("Unauthorized", { status: 401, headers: headers() });
   }

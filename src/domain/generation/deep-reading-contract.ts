@@ -7,12 +7,26 @@ const sceneSchema = z.preprocess(
   z.enum(SCENES),
 );
 
+const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const NON_MEANINGFUL_RE = /[\s\p{P}\p{S}]+/gu;
+
+export function hasMinimumCoreQuestionLength(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 1000) return false;
+  if (CJK_SCRIPT_RE.test(trimmed)) {
+    const meaningful = trimmed.replace(NON_MEANINGFUL_RE, "");
+    return Array.from(meaningful).length >= 2;
+  }
+  return Array.from(trimmed).length >= 8;
+}
+
 export const deepReadingEvidenceSchema = z.object({
   id: z.string().min(1).max(120),
   source: z.enum([
     "king_wen_judgment",
     "king_wen_image",
     "king_wen_line",
+    "king_wen_use_line",
     "interpretation_theme",
     "interpretation_meaning",
     "interpretation_strength",
@@ -93,7 +107,10 @@ export const deepReadingRequestSchema = z.object({
 
 export const activeDeepReadingContextSnapshotSchema = z.object({
   schemaVersion: z.literal("deep-reading-context-v2"),
-  coreQuestionAtCast: z.string().trim().min(8).max(1000),
+  coreQuestionAtCast: z.string().trim().min(2).max(1000).refine(
+    hasMinimumCoreQuestionLength,
+    { message: "Question must be at least 2 CJK characters or 8 non-CJK characters." },
+  ),
   scene: sceneSchema,
   castMethod: z.enum(["three_coin", "yarrow_stalk", "mei_hua_number_time", "manual"]),
   methodVersion: z.string().min(1).max(120),
@@ -127,17 +144,51 @@ export const activeDeepReadingContextSnapshotSchema = z.object({
 export const deepReadingContextSnapshotSchema = activeDeepReadingContextSnapshotSchema;
 export type ActiveDeepReadingContextSnapshot = z.infer<typeof activeDeepReadingContextSnapshotSchema>;
 
-export const readingReportSchema = z.object({
-  schemaVersion: z.literal("deep-reading-v3"),
-  readingVariant: z.enum(["standard", "still_hexagram", "multiple_moving", "all_lines_moving"]),
-  directAnswer: z.string().trim().min(80).max(2400),
-  whyThisReading: z.string().trim().min(80).max(3000),
-  whatMattersMost: z.array(z.string().trim().min(20).max(700)).min(1).max(3),
-  whatToDoNext: z.array(z.string().trim().min(20).max(700)).min(1).max(3),
-  uncertaintyAndBoundaries: z.string().trim().min(80).max(2400),
-  interpretiveBasisReferences: z.array(z.object({ evidenceId: z.string().min(1).max(120) }).strict()).min(1).max(20),
-  disclaimer: z.string().trim().min(20).max(600),
-}).strict();
+const CJK_REPORT_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u;
+
+function createReadingReportSchema(limits: { proseMin: number; itemMin: number; disclaimerMin: number }) {
+  return z.object({
+    schemaVersion: z.literal("deep-reading-v3"),
+    readingVariant: z.enum(["standard", "still_hexagram", "multiple_moving", "all_lines_moving"]),
+    directAnswer: z.string().trim().min(limits.proseMin).max(2400),
+    whyThisReading: z.string().trim().min(limits.proseMin).max(3000),
+    whatMattersMost: z.array(z.string().trim().min(limits.itemMin).max(700)).min(1).max(3),
+    whatToDoNext: z.array(z.string().trim().min(limits.itemMin).max(700)).min(1).max(3),
+    uncertaintyAndBoundaries: z.string().trim().min(limits.proseMin).max(2400),
+    interpretiveBasisReferences: z.array(z.object({ evidenceId: z.string().min(1).max(120) }).strict()).min(1).max(20),
+    disclaimer: z.string().trim().min(limits.disclaimerMin).max(600),
+  }).strict();
+}
+
+export const enReadingReportSchema = createReadingReportSchema({ proseMin: 80, itemMin: 20, disclaimerMin: 20 });
+export const zhReadingReportSchema = createReadingReportSchema({ proseMin: 40, itemMin: 10, disclaimerMin: 10 });
+
+export function readingReportSchemaForLocale(locale: "en" | "zh-Hans") {
+  return locale === "zh-Hans" ? zhReadingReportSchema : enReadingReportSchema;
+}
+
+// Locale-aware fallback schema: preserves the original 80/20 quality bar for English prose
+// while allowing compact Chinese (CJK) prose at 40/10.
+export const readingReportSchema = zhReadingReportSchema.superRefine((report, ctx) => {
+  const checkField = (value: string, path: Array<string | number>, englishMin: number) => {
+    if (!CJK_REPORT_RE.test(value) && value.trim().length < englishMin) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.too_small,
+        minimum: englishMin,
+        type: "string",
+        inclusive: true,
+        path,
+        message: `English field must contain at least ${englishMin} characters.`,
+      });
+    }
+  };
+  checkField(report.directAnswer, ["directAnswer"], 80);
+  checkField(report.whyThisReading, ["whyThisReading"], 80);
+  checkField(report.uncertaintyAndBoundaries, ["uncertaintyAndBoundaries"], 80);
+  checkField(report.disclaimer, ["disclaimer"], 20);
+  report.whatMattersMost.forEach((item, index) => checkField(item, ["whatMattersMost", index], 20));
+  report.whatToDoNext.forEach((item, index) => checkField(item, ["whatToDoNext", index], 20));
+});
 
 export type DeepReadingKnowledgeBundle = z.infer<typeof deepReadingKnowledgeBundleSchema>;
 export type DeepReadingContextSnapshot = z.infer<typeof deepReadingContextSnapshotSchema>;
@@ -148,6 +199,7 @@ export type DeepReadingEvidenceScope = {
   relatingHexagramNumber: number | null;
   movingLinePositions: readonly number[];
   readingVariant: DeepReadingContextSnapshot["facts"]["readingVariant"];
+  locale?: "en" | "zh-Hans";
 };
 
 export function validateDeepReadingEvidence(
@@ -155,7 +207,8 @@ export function validateDeepReadingEvidence(
   knowledge: DeepReadingKnowledgeBundle,
   scope: DeepReadingEvidenceScope,
 ): { valid: boolean; invalidEvidenceIds: string[] } {
-  const parsed = readingReportSchema.safeParse(candidate);
+  const schema = scope.locale ? readingReportSchemaForLocale(scope.locale) : readingReportSchema;
+  const parsed = schema.safeParse(candidate);
   if (!parsed.success || parsed.data.interpretiveBasisReferences.length === 0) {
     return { valid: false, invalidEvidenceIds: ["EVIDENCE_REQUIRED"] };
   }
@@ -192,6 +245,6 @@ export function deepReadingVariantPolicy(variant: DeepReadingContextSnapshot["fa
     case "multiple_moving":
       return "Synthesize the active lines together, showing how their tensions relate. Do not mechanically repeat each line or declare one line a universal rule.";
     case "all_lines_moving":
-      return "Treat the cast as a special all-lines-moving contrast between the primary and relating hexagrams. Do not apply the single-line policy; state the added interpretive uncertainty.";
+      return "Treat the cast as a special all-lines-moving contrast between the primary and relating hexagrams. When primary.use_line (Use of Nine / Use of Six) is present in the evidence bundle, anchor the transition in it. Do not apply the single-line policy; state the added interpretive uncertainty.";
   }
 }

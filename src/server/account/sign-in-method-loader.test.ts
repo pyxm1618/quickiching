@@ -34,4 +34,8 @@ describe("read-only sign-in method loader", () => {
     mocks.sql.mockRejectedValue(new Error("DB_UNAVAILABLE"));
     await expect(loadSignInMethods()).rejects.toThrow("DB_UNAVAILABLE");
   });
+  it("localizes Magic Link label when zh-Hans locale is requested", async () => {
+    mocks.sql.mockResolvedValue([{ provider_id: "google", email_verified: true }, { provider_id: "magic-link", email_verified: true }]);
+    expect(await loadSignInMethods(undefined, "zh-Hans")).toEqual(["Google", "邮箱（免密登录链接）"]);
+  });
 });

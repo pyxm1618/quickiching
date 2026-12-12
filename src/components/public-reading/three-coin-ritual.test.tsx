@@ -5,10 +5,12 @@ import EnglishMethodPage from "@/app/(default)/methods/three-coin/page";
 import ChineseMethodPage from "@/app/(localized)/zh/methods/three-coin/page";
 import {
   ThreeCoinRitual,
+  discardUnresumedThreeCoinSession,
   threeCoinExperienceStageForSession,
   useThreeCoinRitualContext,
 } from "./three-coin-ritual";
-import { THREE_COIN_SESSION_STORAGE_KEY } from "@/lib/three-coin-session";
+import { PENDING_COMPLETED_READING_KEY_PREFIX } from "@/lib/pending-completed-reading";
+import { patchThreeCoinQuestionSession, readThreeCoinSession, THREE_COIN_SESSION_STORAGE_KEY } from "@/lib/three-coin-session";
 import {
   clearLiveFlowRegistration,
   getLiveFlowRegistration,
@@ -19,17 +21,23 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: 
 
 const originalWindow = globalThis.window;
 
-function installSessionStorage(initialMap: Record<string, string> = {}) {
+function installSessionStorage(
+  initialMap: Record<string, string> = {},
+  initialLocalMap: Record<string, string> = {},
+) {
   const values = new Map<string, string>(Object.entries(initialMap));
-  const sessionStorage = {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
-    removeItem: (key: string) => values.delete(key),
-    clear: () => values.clear(),
-    key: (index: number) => [...values.keys()][index] ?? null,
-    get length() { return values.size; },
-  } as Storage;
-  (globalThis as any).window = { sessionStorage };
+  const localValues = new Map<string, string>(Object.entries(initialLocalMap));
+  const makeStore = (map: Map<string, string>) => ({
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => map.set(key, value),
+    removeItem: (key: string) => map.delete(key),
+    clear: () => map.clear(),
+    key: (index: number) => [...map.keys()][index] ?? null,
+    get length() { return map.size; },
+  } as Storage);
+  const sessionStorage = makeStore(values);
+  const localStorage = makeStore(localValues);
+  (globalThis as any).window = { sessionStorage, localStorage };
   return sessionStorage;
 }
 
@@ -129,6 +137,51 @@ describe("ThreeCoinRitual entry authority", () => {
     expect(html).not.toContain("You have an unfinished cast.");
     expect(html).not.toContain("data-reading-resume");
     expect(html).not.toContain("data-reading-resume-action");
+  });
+
+  it("clears an unresumed sealed session and pending record before starting a fresh reading", () => {
+    const sealedId = "sealed-reading-id";
+    const pendingKey = PENDING_COMPLETED_READING_KEY_PREFIX + sealedId;
+    const storage = installSessionStorage(
+      {
+        [THREE_COIN_SESSION_STORAGE_KEY]: JSON.stringify({
+          schemaVersion: 1,
+          id: sealedId,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          started: true,
+          question: "Old sealed question",
+          coreQuestionAtCast: "Old sealed question",
+          coreQuestionFrozenAtCast: true,
+          data: {
+            steps: Array.from({ length: 6 }, (_, lineIndex) => ({
+              lineIndex,
+              coinFaces: ["yang", "yang", "yin"],
+              lineValue: 8,
+              algorithmVersion: "three-coin-v1",
+            })),
+          },
+        }),
+      },
+      { [pendingKey]: '{"schemaVersion":1}' },
+    );
+    registerLiveFlow({ method: "three-coin", readingId: sealedId, locale: "en" });
+
+    const discarded = discardUnresumedThreeCoinSession(
+      { kind: "sealed", method: "three-coin", readingId: sealedId },
+      false,
+      false,
+    );
+
+    expect(discarded).toBe(true);
+    expect(storage.getItem(THREE_COIN_SESSION_STORAGE_KEY)).toBeNull();
+    expect((globalThis as any).window.localStorage.getItem(pendingKey)).toBeNull();
+    expect(getLiveFlowRegistration()).toBeNull();
+
+    expect(patchThreeCoinQuestionSession({ started: true, question: "Fresh question" })).toBe(true);
+    const nextSession = readThreeCoinSession();
+    expect(nextSession?.id).not.toBe(sealedId);
+    expect(nextSession?.question).toBe("Fresh question");
+    expect(nextSession?.data).toBeUndefined();
   });
 
   it("renders confirmation without the retired generic Three-Coin presentation", () => {

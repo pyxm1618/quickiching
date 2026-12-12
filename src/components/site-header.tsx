@@ -4,7 +4,6 @@ import { Suspense } from "react";
 import dynamic from "next/dynamic";
 import { usePathname, useSearchParams } from "next/navigation";
 import { SceneNavigation } from "@/components/scene-navigation";
-import { ContentNavigationShell } from "@/components/navigation/content-navigation-shell";
 import { useNavigationFlowState } from "@/navigation/navigation-surface-context";
 import {
   hasPricingFlowContext,
@@ -15,6 +14,10 @@ import {
 } from "@/navigation/surface-contract";
 import type { ContentLocale } from "@/i18n/config";
 
+const ContentNavigationShell = dynamic(
+  () => import("@/components/navigation/content-navigation-shell").then((m) => m.ContentNavigationShell),
+  { ssr: true },
+);
 const InfoPageHeader = dynamic(() => import("@/components/info-pages/info-page-header").then(m => m.InfoPageHeader), { ssr: true });
 
 function SurfaceHeader({

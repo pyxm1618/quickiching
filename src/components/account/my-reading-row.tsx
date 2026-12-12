@@ -14,6 +14,7 @@ export type MyReadingDisplay = {
   movingLinePositions: readonly number[];
   relatingHexagramNumber: number | null;
   relatingName: string | null;
+  hasReading?: boolean;
 };
 
 function changedLines(values: readonly LineValue[]): LineValue[] {
@@ -63,7 +64,17 @@ export function MyReadingRow({
   return <Link className="qic-account-paper qic-my-reading" prefetch={false} href={href}>
     <span className="qic-reading-question">
       <strong data-clarity-mask="true" data-private-question="true">{reading.question?.trim() || (zh ? "未命名解读" : "Untitled Reading")}</strong>
-      <time dateTime={reading.createdAt.toISOString()}>{date}</time>
+      <span className="mt-1.5 flex flex-wrap items-center gap-2">
+        <time dateTime={reading.createdAt.toISOString()} style={{ marginTop: 0 }}>{date}</time>
+        {reading.hasReading ? (
+          <span
+            data-deep-reading-badge="true"
+            className="inline-flex items-center rounded-full border border-[#a56818]/55 bg-[#a56818]/15 px-2 py-0.5 text-[11px] font-semibold leading-tight tracking-wide"
+          >
+            {zh ? "AI 深度解读" : "AI Deep Reading"}
+          </span>
+        ) : null}
+      </span>
     </span>
 
     <span className="qic-reading-cast">

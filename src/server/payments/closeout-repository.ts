@@ -5,6 +5,7 @@ import { canonicalWaffoPayloadHash, type NormalizedWaffoWebhook } from "./waffo-
 import { PostgresPaymentRepository } from "./postgres-repository";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const PENDING_ORDER_RETRY_MS = 5 * 1000;
 
 type Row = Record<string, unknown>;
 type PaymentProcessOutcome = Awaited<ReturnType<PostgresPaymentRepository["processInbox"]>>;
@@ -12,6 +13,7 @@ type PaymentProcessOutcome = Awaited<ReturnType<PostgresPaymentRepository["proce
 type RefundLease = {
   terminal?: PaymentProcessOutcome;
   leaseToken?: string;
+  outboxId?: string;
   event?: NormalizedWaffoWebhook;
 };
 
@@ -238,7 +240,7 @@ export class CloseoutPaymentRepository extends PostgresPaymentRepository {
         const leaseExpiresAt = outbox.lease_expires_at == null ? null : date(outbox.lease_expires_at);
         const active = leaseExpiresAt !== null && Number.isFinite(leaseExpiresAt.getTime()) && leaseExpiresAt.getTime() > Date.now();
         if (callerLeaseToken && callerLeaseToken === leaseToken && active) {
-          return { leaseToken: callerLeaseToken, event };
+          return { leaseToken: callerLeaseToken, outboxId: String(outbox.id), event };
         }
         if (active) return { terminal: { outcome: "processing" } };
       }
@@ -258,7 +260,7 @@ export class CloseoutPaymentRepository extends PostgresPaymentRepository {
             completed_at = null, updated_at = clock_timestamp()
         where id = ${String(outbox.id)}
       `;
-      return { leaseToken, event };
+      return { leaseToken, outboxId: String(outbox.id), event };
     });
   }
 
@@ -357,14 +359,45 @@ export class CloseoutPaymentRepository extends PostgresPaymentRepository {
     });
   }
 
+  private async deferPendingRefundOrder(
+    inboxId: string,
+    outboxId: string,
+    leaseToken: string,
+  ): Promise<PaymentProcessOutcome> {
+    return this.closeoutSql.begin(async (transaction) => {
+      const outboxRows = await transaction`
+        update payment_outbox
+        set status = 'pending',
+            attempt_count = greatest(attempt_count - 1, 0),
+            available_at = clock_timestamp() + (${PENDING_ORDER_RETRY_MS} * interval '1 millisecond'),
+            lease_token = null, lease_expires_at = null, completed_at = null,
+            updated_at = clock_timestamp()
+        where id = ${outboxId} and status = 'processing' and lease_token = ${leaseToken}
+        returning id
+      ` as Row[];
+      if (!outboxRows[0]) throw new Error("PAYMENT_WEBHOOK_LEASE_LOST");
+
+      const inboxRows = await transaction`
+        update payment_webhook_inbox
+        set status = 'pending_order',
+            attempt_count = greatest(attempt_count - 1, 0),
+            processed_at = null, updated_at = clock_timestamp()
+        where id = ${inboxId} and status = 'processing'
+        returning id
+      ` as Row[];
+      if (!inboxRows[0]) throw new Error("PAYMENT_WEBHOOK_LEASE_LOST");
+      return { outcome: "pending_order" };
+    });
+  }
+
   private async processRefundInbox(
     inboxId: string,
     callerLeaseToken?: string,
   ): Promise<PaymentProcessOutcome> {
     const lease = await this.acquireRefundLease(inboxId, callerLeaseToken);
     if (lease.terminal) return lease.terminal;
-    if (!lease.leaseToken || !lease.event) throw new Error("PAYMENT_OUTBOX_UNAVAILABLE");
-    const { leaseToken, event } = lease;
+    if (!lease.leaseToken || !lease.outboxId || !lease.event) throw new Error("PAYMENT_OUTBOX_UNAVAILABLE");
+    const { leaseToken, outboxId, event } = lease;
 
     const rawCorrelation = event.refundTicketMerchantExternalId;
     const initialCorrelation = rawCorrelation && UUID_PATTERN.test(rawCorrelation) ? rawCorrelation : null;
@@ -424,7 +457,69 @@ export class CloseoutPaymentRepository extends PostgresPaymentRepository {
         return { reason: "REFUND_ORDER_NOT_FOUND" as const, order: null, refund: null, correlation: null };
       }
 
-      if (!refund) {
+      return { reason: null, order, refund, correlation };
+    });
+
+    const order = identity.order;
+    let refund = identity.refund;
+    let correlation = identity.correlation;
+    if (!order) {
+      const orderId = await linkedOrderIdFromSql(this.closeoutSql, event);
+      return this.finalizeRefundWebhookReview({
+        inboxId, leaseToken, orderId, refundId: correlation, reason: identity.reason ?? "REFUND_CORRELATION_MISSING",
+      });
+    }
+    const orderId = String(order.id);
+    let reason: string | null = null;
+    if (refund && String(refund.order_id) !== orderId) reason = "REFUND_ORDER_MISMATCH";
+    else if (!event.merchantProvidedBuyerIdentity) reason = "PAYMENT_BUYER_IDENTITY_MISSING";
+    else if (event.merchantProvidedBuyerIdentity !== String(order.user_id)) reason = "PAYMENT_BUYER_IDENTITY_MISMATCH";
+    else if (!event.internalOrderId || !event.orderMerchantExternalId) reason = "PAYMENT_INTERNAL_ORDER_ID_MISSING";
+    else if (event.internalOrderId !== orderId || event.orderMerchantExternalId !== orderId) reason = "PAYMENT_INTERNAL_ORDER_ID_MISMATCH";
+    else if (event.providerEnvironment !== String(order.provider_environment)) reason = "PAYMENT_ENVIRONMENT_MISMATCH";
+    else if (event.currency !== String(order.currency)) reason = "PAYMENT_CURRENCY_MISMATCH";
+    else if (event.productKey !== String(order.product_key)) reason = "PAYMENT_PRODUCT_MISMATCH";
+    else if (event.providerProductId !== String(order.provider_product_id)) reason = "PAYMENT_PROVIDER_PRODUCT_MISMATCH";
+    else if (Number(order.amount_minor) !== event.amountMinor || (refund && Number(refund.requested_minor) !== event.amountMinor)) reason = "REFUND_PARTIAL_UNSUPPORTED";
+    else if (!zeroTax(event.taxAmount)) reason = "PAYMENT_TAX_SEMANTICS_UNRESOLVED";
+    else if (event.total !== null && displayAmountMinor(event.total) !== event.amountMinor) reason = "PAYMENT_TOTAL_MISMATCH";
+    if (reason) {
+      return this.finalizeRefundWebhookReview({ inboxId, leaseToken, orderId, refundId: correlation, reason });
+    }
+
+    const orderStatus = String(order.status);
+    if (orderStatus === "checkout_created" || orderStatus === "pending" || orderStatus === "checkout_initializing") {
+      return this.deferPendingRefundOrder(inboxId, outboxId, leaseToken);
+    }
+
+    if (event.providerOrderId !== String(order.provider_order_id ?? "")) {
+      return this.finalizeRefundWebhookReview({
+        inboxId, leaseToken, orderId, refundId: correlation, reason: "REFUND_PROVIDER_ID_MISMATCH",
+      });
+    }
+    if (event.providerPaymentId != null && event.providerPaymentId !== String(order.provider_payment_id ?? "")) {
+      return this.finalizeRefundWebhookReview({
+        inboxId, leaseToken, orderId, refundId: correlation, reason: "REFUND_PROVIDER_ID_MISMATCH",
+      });
+    }
+
+    const localPaymentId = String(order.provider_payment_id ?? "");
+    if (!localPaymentId) {
+      return this.finalizeRefundWebhookReview({
+        inboxId, leaseToken, orderId, refundId: correlation, reason: "REFUND_PAYMENT_IDENTITY_UNAVAILABLE",
+      });
+    }
+
+    if (!refund) {
+      if (event.eventType === "refund.failed") {
+        return this.completeRefundWebhook(inboxId, leaseToken, "ignored", orderId);
+      }
+      if (orderStatus !== "paid") {
+        return this.finalizeRefundWebhookReview({
+          inboxId, leaseToken, orderId, refundId: null, reason: "REFUND_ORDER_STATE_INVALID",
+        });
+      }
+      const createdOrExisting = await this.closeoutSql.begin(async (transaction) => {
         const autoRefundId = randomUUID();
         const nowIso = new Date().toISOString();
         const insertedRefund = await transaction`
@@ -434,54 +529,38 @@ export class CloseoutPaymentRepository extends PostgresPaymentRepository {
             provider_write_attempt_count, refund_ticket_merchant_external_id,
             approved_at, created_at, updated_at
           ) values (
-            ${autoRefundId}, ${orderTargetId}, ${String(order.user_id)}, ${String(order.provider_environment)},
+            ${autoRefundId}, ${orderId}, ${String(order.user_id)}, ${String(order.provider_environment)},
             ${Number(order.amount_minor)}, ${String(order.currency)}, 'Provider initiated refund',
             'clear', 'PROVIDER_INITIATED', 'approved', 'not_started', 0,
             ${autoRefundId}, ${nowIso}, ${nowIso}, ${nowIso}
-          ) returning *
+          ) on conflict (order_id) do nothing returning *
         ` as Row[];
-        refund = insertedRefund[0] ?? null;
-        correlation = autoRefundId;
+        if (insertedRefund[0]) return insertedRefund[0];
+        const existingRows = await transaction`
+          select * from refund_intents where order_id = ${orderId} limit 1
+        ` as Row[];
+        return existingRows[0] ?? null;
+      });
+      if (!createdOrExisting) {
+        return this.finalizeRefundWebhookReview({
+          inboxId, leaseToken, orderId, refundId: null, reason: "REFUND_CORRELATION_MISSING",
+        });
       }
+      refund = createdOrExisting;
+      correlation = String(refund.id);
+      if (Number(refund.requested_minor) !== event.amountMinor) {
+        return this.finalizeRefundWebhookReview({
+          inboxId, leaseToken, orderId, refundId: correlation, reason: "REFUND_PARTIAL_UNSUPPORTED",
+        });
+      }
+    }
 
-      return { reason: null, order, refund, correlation };
-    });
-
-    const correlation = identity.correlation;
-    const order = identity.order;
-    const refund = identity.refund;
-    if (!order || !refund || !correlation) {
-      const orderId = await linkedOrderIdFromSql(this.closeoutSql, event);
+    if (!correlation) {
       return this.finalizeRefundWebhookReview({
-        inboxId, leaseToken, orderId, refundId: correlation, reason: identity.reason ?? "REFUND_CORRELATION_MISSING",
+        inboxId, leaseToken, orderId, refundId: null, reason: "REFUND_CORRELATION_MISSING",
       });
     }
-    const orderId = String(order.id);
-    let reason: string | null = null;
-    if (String(refund.order_id) !== orderId) reason = "REFUND_ORDER_MISMATCH";
-    else if (!event.merchantProvidedBuyerIdentity) reason = "PAYMENT_BUYER_IDENTITY_MISSING";
-    else if (event.merchantProvidedBuyerIdentity !== String(order.user_id)) reason = "PAYMENT_BUYER_IDENTITY_MISMATCH";
-    else if (!event.internalOrderId || !event.orderMerchantExternalId) reason = "PAYMENT_INTERNAL_ORDER_ID_MISSING";
-    else if (event.internalOrderId !== orderId || event.orderMerchantExternalId !== orderId) reason = "PAYMENT_INTERNAL_ORDER_ID_MISMATCH";
-    else if (event.providerEnvironment !== String(order.provider_environment)) reason = "PAYMENT_ENVIRONMENT_MISMATCH";
-    else if (event.currency !== String(order.currency)) reason = "PAYMENT_CURRENCY_MISMATCH";
-    else if (event.productKey !== String(order.product_key)) reason = "PAYMENT_PRODUCT_MISMATCH";
-    else if (event.providerProductId !== String(order.provider_product_id)) reason = "PAYMENT_PROVIDER_PRODUCT_MISMATCH";
-    else if (event.providerOrderId !== String(order.provider_order_id ?? "")) reason = "REFUND_PROVIDER_ID_MISMATCH";
-    else if (event.providerPaymentId != null && event.providerPaymentId !== String(order.provider_payment_id ?? "")) reason = "REFUND_PROVIDER_ID_MISMATCH";
-    else if (Number(order.amount_minor) !== event.amountMinor || Number(refund.requested_minor) !== event.amountMinor) reason = "REFUND_PARTIAL_UNSUPPORTED";
-    else if (!zeroTax(event.taxAmount)) reason = "PAYMENT_TAX_SEMANTICS_UNRESOLVED";
-    else if (event.total !== null && displayAmountMinor(event.total) !== event.amountMinor) reason = "PAYMENT_TOTAL_MISMATCH";
-    if (reason) {
-      return this.finalizeRefundWebhookReview({ inboxId, leaseToken, orderId, refundId: correlation, reason });
-    }
 
-    const localPaymentId = String(order.provider_payment_id ?? "");
-    if (!localPaymentId) {
-      return this.finalizeRefundWebhookReview({
-        inboxId, leaseToken, orderId, refundId: correlation, reason: "REFUND_PAYMENT_IDENTITY_UNAVAILABLE",
-      });
-    }
     const result = await applyRefundSettlement(this.closeoutSql, {
       refundId: correlation,
       orderId,

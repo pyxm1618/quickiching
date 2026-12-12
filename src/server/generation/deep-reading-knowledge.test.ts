@@ -100,5 +100,58 @@ describe("Deep Reading knowledge bundle", () => {
     expect(knowledge.changingLines).toHaveLength(6);
     expect(knowledge.relating).not.toBeNull();
     expect(deepReadingVariantPolicy("all_lines_moving")).toContain("special all-lines-moving contrast");
+    expect(knowledge.evidence.some((item) => item.id === "primary.use_line")).toBe(false);
+  });
+
+  it("injects Qian Use of Nine (用九) and Kun Use of Six (用六) evidence only when all six lines move", async () => {
+    const { validateDeepReadingEvidence } = await import("@/domain/generation/deep-reading-contract");
+
+    const qianAll = facts([9, 9, 9, 9, 9, 9]);
+    const qianBundle = await buildDeepReadingKnowledgeBundle(qianAll);
+    expect(qianAll.primaryHexagramNumber).toBe(1);
+    expect(qianAll.readingVariant).toBe("all_lines_moving");
+    const qianUseLine = qianBundle.evidence.find((item) => item.id === "primary.use_line");
+    expect(qianUseLine).toMatchObject({
+      id: "primary.use_line",
+      source: "king_wen_use_line",
+      hexagramNumber: 1,
+    });
+    expect(qianUseLine?.content).toContain("用九");
+    expect(qianUseLine?.content).toContain("见群龙无首");
+
+    const qianValidation = validateDeepReadingEvidence({
+      schemaVersion: "deep-reading-v3",
+      readingVariant: "all_lines_moving",
+      directAnswer: "乾卦六爻全动提示局势正在发生全面转换，当前最关键的是放下强硬主导的执念，以协同共治面对变化。",
+      whyThisReading: "用九指出见群龙无首吉，说明不执着单一领头反而能顺利完成从乾到坤的过渡，但需注意全动不确定性。",
+      whatMattersMost: ["避免强行掌控全局，先明确各方协作与退出边界。"],
+      whatToDoNext: ["先观察关键合作方的主动承接意愿，再决定是否扩大投入。"],
+      uncertaintyAndBoundaries: "六爻全动代表环境变量众多且变化较快，当前解读仅反映趋势方向与反思边界，仍需结合后续实际进展校验。",
+      interpretiveBasisReferences: [{ evidenceId: "primary.use_line" }],
+      disclaimer: "本解读仅用于结合卦象的个人思考与参考，不构成确定性预测。",
+    }, qianBundle, {
+      primaryHexagramNumber: qianAll.primaryHexagramNumber,
+      relatingHexagramNumber: qianAll.relatingHexagramNumber,
+      movingLinePositions: qianAll.movingLinePositions,
+      readingVariant: qianAll.readingVariant,
+    });
+    expect(qianValidation).toEqual({ valid: true, invalidEvidenceIds: [] });
+
+    const kunAll = facts([6, 6, 6, 6, 6, 6]);
+    const kunBundle = await buildDeepReadingKnowledgeBundle(kunAll);
+    expect(kunAll.primaryHexagramNumber).toBe(2);
+    const kunUseLine = kunBundle.evidence.find((item) => item.id === "primary.use_line");
+    expect(kunUseLine).toMatchObject({
+      id: "primary.use_line",
+      source: "king_wen_use_line",
+      hexagramNumber: 2,
+    });
+    expect(kunUseLine?.content).toContain("用六");
+    expect(kunUseLine?.content).toContain("利永贞");
+
+    // Non-all-lines-moving Qian does NOT inject primary.use_line
+    const qianSingle = facts([9, 7, 7, 7, 7, 7]);
+    const qianSingleBundle = await buildDeepReadingKnowledgeBundle(qianSingle);
+    expect(qianSingleBundle.evidence.some((item) => item.id === "primary.use_line")).toBe(false);
   });
 });

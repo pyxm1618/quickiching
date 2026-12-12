@@ -169,13 +169,14 @@ export function HexagramDetailPageView({
   const hasStageStates = !isChinese && Boolean(detail?.lines?.some((line) => line.stageState?.text));
   const readingCases = detail?.specialReadingCases?.filter((entry) => entry.rendering.editorialRendering) ?? [];
   const relationships = detail?.relationships?.filter((entry) => CLASSICAL_HEXAGRAMS.some((hexagram) => hexagram.number === entry.relatedHexagram)) ?? [];
+  const relationsSectionNumber = readingCases.length > 0 ? "06" : "05";
   const sections = [
     { id: "basic-identity", number: "01", label: isChinese ? "基本信息" : "Basic Identity" },
     { id: "hexagram-meaning-title", number: "02", label: isChinese ? "卦意" : "Meaning" },
     { id: "hexagram-classical-title", number: "03", label: isChinese ? "经典文本" : "Classical Text" },
     { id: "hexagram-lines-title", number: "04", label: isChinese ? "六爻" : "Six Lines" },
     ...(readingCases.length > 0 ? [{ id: "hexagram-cases-title", number: "05", label: isChinese ? "特殊用例" : "Reading Cases" }] : []),
-    ...(relationships.length > 0 ? [{ id: "hexagram-relations-title", number: "06", label: isChinese ? "相关卦" : "Related Hexagrams" }] : []),
+    ...(relationships.length > 0 ? [{ id: "hexagram-relations-title", number: relationsSectionNumber, label: isChinese ? "相关卦" : "Related Hexagrams" }] : []),
   ];
   const classicalFields = [
     {
@@ -322,7 +323,7 @@ export function HexagramDetailPageView({
             </div>)}
           </section> : null}
           {relationships.length > 0 ? <section className={[styles.section, styles.relationshipsSection].join(" ")} aria-labelledby="hexagram-relations-title" data-hexagram-relations>
-            <DetailSectionTitle number="06" id="hexagram-relations-title">{isChinese ? "与其他卦的结构关系" : "Relationships with Other Hexagrams"}</DetailSectionTitle>
+            <DetailSectionTitle number={relationsSectionNumber} id="hexagram-relations-title">{isChinese ? "与其他卦的结构关系" : "Relationships with Other Hexagrams"}</DetailSectionTitle>
             <div className={styles.relationsGrid}>
               {relationships.map((relation) => {
                 const related = CLASSICAL_HEXAGRAMS.find((entry) => entry.number === relation.relatedHexagram);

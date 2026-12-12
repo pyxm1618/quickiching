@@ -73,6 +73,15 @@ export async function buildDeepReadingKnowledgeBundle(
     addEvidence("relating.core_meaning", "relating_meaning", relating.number, relating.interpretation.coreMeaning);
   }
 
+  if (facts.readingVariant === "all_lines_moving" && primary.useLine) {
+    addEvidence(
+      "primary.use_line",
+      "king_wen_use_line",
+      primary.number,
+      `${primary.useLine.label}：${primary.useLine.text}`,
+    );
+  }
+
   const structuralChange = changingLines.length === 0
     ? `No lines change. The cast remains centered on ${primary.interpretation.stabilityTheme}.`
     : relating

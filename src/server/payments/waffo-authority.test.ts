@@ -281,4 +281,38 @@ describe("Waffo 0.19.1 authoritative one-time boundary", () => {
       amountMinor: 699, currency: "USD", refundIntentId, providerTicketId: "RT_test",
     })).resolves.toEqual({ status: "contract_error" });
   });
+
+  it("aborts a hanging refund write after writeTimeoutMs as an unknown outcome", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const hangingFetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(init.signal?.reason ?? new DOMException("aborted", "AbortError"));
+        }, { once: true });
+      })) as unknown as typeof fetch;
+      const fake = fakeClient({
+        post: vi.fn(),
+      });
+      const authority = createWaffoAuthority(
+        { ...config, fetch: hangingFetch, writeTimeoutMs: 25 },
+        (requestFetch) => ({
+          ...fake.client,
+          http: {
+            post: async () => {
+              await requestFetch!("https://api.waffo.ai/v1/actions/refund-ticket/create-ticket", { method: "POST" });
+              throw new Error("unreachable");
+            },
+          },
+        }) as never,
+      );
+
+      const error = await authority.requestRefund(refundRequest).catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(DOMException);
+      expect((error as DOMException).name).toBe("TimeoutError");
+      expect(error).not.toBeInstanceOf(RefundWriteNotDispatchedError);
+      expect(error).not.toBeInstanceOf(RefundWriteRejectedError);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });

@@ -62,20 +62,38 @@ export function createRefundReconciliationService(dependencies: {
   const now = dependencies.now ?? (() => new Date());
 
   return {
-    async run(options: { limit?: number } = {}): Promise<{
+    async run(options: { limit?: number; deadlineAt?: number } = {}): Promise<{
       claimed: number;
       settled: number;
       rescheduled: number;
       manualReview: number;
       leaseLost: number;
     }> {
-      const candidates = await dependencies.repository.claimBatch({ limit: options.limit, now: now() });
+      const startedAt = now();
+      if (options.deadlineAt !== undefined && startedAt.getTime() >= options.deadlineAt) {
+        return { claimed: 0, settled: 0, rescheduled: 0, manualReview: 0, leaseLost: 0 };
+      }
+
+      const candidates = await dependencies.repository.claimBatch({ limit: options.limit, now: startedAt });
       let settled = 0;
       let rescheduled = 0;
       let manualReview = 0;
       let leaseLost = 0;
 
       for (const candidate of candidates) {
+        const remainingMs = options.deadlineAt === undefined ? undefined : options.deadlineAt - now().getTime();
+        if (remainingMs !== undefined && remainingMs <= 0) {
+          // Release remaining claimed leases without issuing further external provider requests.
+          await dependencies.repository.reschedule({
+            refundId: candidate.refundId,
+            leaseToken: candidate.leaseToken,
+            errorCode: "REFUND_RECONCILE_BUDGET_EXHAUSTED",
+            now: now(),
+          });
+          rescheduled++;
+          continue;
+        }
+
         let lookup: Awaited<ReturnType<RefundProviderAuthority["getRefundSettlement"]>>;
         try {
           lookup = await dependencies.provider.getRefundSettlement({
@@ -90,12 +108,15 @@ export function createRefundReconciliationService(dependencies: {
             currency: candidate.currency,
             refundIntentId: candidate.refundId,
             ...(candidate.providerTicketId ? { providerTicketId: candidate.providerTicketId } : {}),
+            ...(remainingMs !== undefined ? { signal: AbortSignal.timeout(remainingMs) } : {}),
           });
         } catch {
           await dependencies.repository.reschedule({
             refundId: candidate.refundId,
             leaseToken: candidate.leaseToken,
-            errorCode: "REFUND_PROVIDER_READ_UNAVAILABLE",
+            errorCode: options.deadlineAt !== undefined && now().getTime() >= options.deadlineAt
+              ? "REFUND_RECONCILE_BUDGET_EXHAUSTED"
+              : "REFUND_PROVIDER_READ_UNAVAILABLE",
             now: now(),
           });
           rescheduled++;
