@@ -42,21 +42,57 @@ function configured(env: RuntimeEnv): boolean {
     && Boolean(env.AI_MAX_REVIEW_OUTPUT_TOKENS?.trim());
 }
 
+export type ReasoningEffort = "none" | "low" | "high" | "max";
+const REASONING_EFFORTS = new Set<ReasoningEffort>(["none", "low", "high", "max"]);
+const DIRECT_DEEPSEEK_MODELS = new Set([
+  "deepseek-flash",
+  "deepseek-v4-pro",
+  "deepseek-chat",
+  "deepseek-reasoner",
+]);
+
+function optionalReasoningEffort(env: RuntimeEnv, name: string): ReasoningEffort | undefined {
+  const raw = env[name]?.trim().toLowerCase();
+  if (!raw) return undefined;
+  if (!REASONING_EFFORTS.has(raw as ReasoningEffort)) {
+    throw new Error("AI_ADAPTER_CONFIGURATION_UNAVAILABLE");
+  }
+  return raw as ReasoningEffort;
+}
+
 function usage(value: unknown): ProviderGenerationResult["tokenUsage"] {
   if (!value || typeof value !== "object") return undefined;
-  const candidate = value as { inputTokens?: unknown; outputTokens?: unknown; totalTokens?: unknown };
+  const candidate = value as {
+    inputTokens?: unknown;
+    outputTokens?: unknown;
+    totalTokens?: unknown;
+    inputTokenDetails?: { cacheReadTokens?: unknown };
+    outputTokenDetails?: { textTokens?: unknown; reasoningTokens?: unknown };
+  };
   const integer = (candidateValue: unknown) => typeof candidateValue === "number" && Number.isSafeInteger(candidateValue) && candidateValue >= 0
     ? candidateValue
     : undefined;
+  const visibleOutput = integer(candidate.outputTokenDetails?.textTokens);
+  const reasoning = integer(candidate.outputTokenDetails?.reasoningTokens);
+  const cachedInput = integer(candidate.inputTokenDetails?.cacheReadTokens);
   return {
     input: integer(candidate.inputTokens),
     output: integer(candidate.outputTokens),
     total: integer(candidate.totalTokens),
+    ...(visibleOutput !== undefined ? { visibleOutput } : {}),
+    ...(reasoning !== undefined ? { reasoning } : {}),
+    ...(cachedInput !== undefined ? { cachedInput } : {}),
   };
 }
 
 function providerRequestId(result: { response?: { id?: unknown } }): string | undefined {
   return typeof result.response?.id === "string" ? result.response.id : undefined;
+}
+
+function responseModelId(result: { response?: { modelId?: unknown } }): string | undefined {
+  return typeof result.response?.modelId === "string" && result.response.modelId.trim()
+    ? result.response.modelId.trim()
+    : undefined;
 }
 
 function gatewayOptions(env: RuntimeEnv): { apiKey: string; baseURL: string } {
@@ -165,14 +201,37 @@ export function assertAiSdkAdapterConfigured(env: RuntimeEnv = process.env): voi
   if (positiveInteger(env, "AI_MAX_REVIEW_OUTPUT_TOKENS") === undefined) {
     throw new Error("AI_ADAPTER_CONFIGURATION_UNAVAILABLE");
   }
+  optionalReasoningEffort(env, "AI_REASONING_EFFORT_DEEP_READING");
+  optionalReasoningEffort(env, "AI_REASONING_EFFORT_OUTPUT_REVIEW");
 }
 
 function normalizeModelName(modelName: string): string {
   const trimmed = modelName.trim();
-  if (trimmed.includes("deepseek") && !["deepseek-chat", "deepseek-reasoner"].includes(trimmed)) {
+  const stripped = trimmed.startsWith("deepseek/") ? trimmed.slice("deepseek/".length) : trimmed;
+  if (DIRECT_DEEPSEEK_MODELS.has(stripped)) {
+    return stripped;
+  }
+  if (trimmed.includes("deepseek")) {
     return "deepseek-chat";
   }
   return trimmed;
+}
+
+export function resolveProviderIdentity(sdkBaseUrl: string): "deepseek" | "openai" | "openai-compatible" | "vercel-ai-gateway" {
+  const trimmedUrl = sdkBaseUrl.trim();
+  if (trimmedUrl.includes("api.deepseek.com")) return "deepseek";
+  if (trimmedUrl.includes("api.openai.com")) return "openai";
+  if (trimmedUrl.includes("/v1") && !trimmedUrl.includes("ai-gateway.vercel.sh")) return "openai-compatible";
+  return "vercel-ai-gateway";
+}
+
+export function buildDeepSeekThinkingParams(effort: ReasoningEffort): {
+  thinking: { type: "enabled" | "disabled" };
+  reasoning_effort: ReasoningEffort;
+} {
+  return effort === "none"
+    ? { thinking: { type: "disabled" }, reasoning_effort: "none" }
+    : { thinking: { type: "enabled" }, reasoning_effort: effort };
 }
 
 export function resolveModelRouting(
@@ -194,53 +253,92 @@ export function resolveModelRouting(
   };
 }
 
-async function customCompatibleFetch(url: RequestInfo | URL, options?: RequestInit): Promise<Response> {
-  let requestInit = options;
-  if (options?.body && typeof options.body === "string") {
-    const request = JSON.parse(options.body) as Record<string, any>;
-    if (request.response_format?.type === "json_schema") {
-      const schema = request.response_format.json_schema?.schema;
-      request.response_format = { type: "json_object" };
-      const messages = request.messages;
-      const last = Array.isArray(messages) ? messages.at(-1) : null;
-      if (last && typeof last.content === "string") {
-        last.content += `\nRespond with JSON matching this schema: ${JSON.stringify(schema ?? {})}`;
+function createCompatibleFetch(options: {
+  isDeepSeek: boolean;
+  reasoningEffort?: ReasoningEffort;
+}) {
+  return async function compatibleFetch(url: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    let requestInit = init;
+    if (init?.body && typeof init.body === "string") {
+      const request = JSON.parse(init.body) as Record<string, any>;
+      let mutated = false;
+      if (request.response_format?.type === "json_schema") {
+        const schema = request.response_format.json_schema?.schema;
+        request.response_format = { type: "json_object" };
+        const messages = request.messages;
+        const last = Array.isArray(messages) ? messages.at(-1) : null;
+        if (last && typeof last.content === "string") {
+          last.content += `\nRespond with JSON matching this schema: ${JSON.stringify(schema ?? {})}`;
+        }
+        mutated = true;
       }
-      requestInit = { ...options, body: JSON.stringify(request) };
+      if (options.isDeepSeek) {
+        if (request.max_completion_tokens !== undefined && request.max_tokens === undefined) {
+          request.max_tokens = request.max_completion_tokens;
+          delete request.max_completion_tokens;
+          mutated = true;
+        }
+        if (options.reasoningEffort) {
+          const thinkingParams = buildDeepSeekThinkingParams(options.reasoningEffort);
+          request.thinking = thinkingParams.thinking;
+          request.reasoning_effort = thinkingParams.reasoning_effort;
+          mutated = true;
+        }
+      }
+      if (mutated) {
+        requestInit = { ...init, body: JSON.stringify(request) };
+      }
     }
-  }
 
-  const response = await fetch(url, requestInit);
-  const contentType = response.headers.get("content-type") ?? "";
-  if (!response.ok || !contentType.includes("application/json")) return response;
+    const response = await fetch(url, requestInit);
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!response.ok || !contentType.includes("application/json")) return response;
 
-  const body = await response.text();
-  let data: unknown;
-  try {
-    data = JSON.parse(body);
-  } catch {
-    throw new Error("AI_RESPONSE_INVALID");
-  }
-  if (!data || typeof data !== "object" || !Array.isArray((data as { choices?: unknown }).choices)) {
+    const body = await response.text();
+    let data: unknown;
+    try {
+      data = JSON.parse(body);
+    } catch {
+      throw new Error("AI_RESPONSE_INVALID");
+    }
+    if (!data || typeof data !== "object" || !Array.isArray((data as { choices?: unknown }).choices)) {
+      return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+    }
     return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
-  }
-  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  };
 }
 
-async function resolveLanguageModel(modelName: string, env: RuntimeEnv) {
+async function resolveLanguageModel(
+  modelName: string,
+  env: RuntimeEnv,
+  reasoningEffort?: ReasoningEffort,
+) {
   const sdkBaseUrl = env.AI_SDK_GATEWAY_BASE_URL?.trim() || "";
   const apiKey = required(env, "AI_GATEWAY_API_KEY");
   const routing = resolveModelRouting(modelName, sdkBaseUrl);
+  const providerIdentity = resolveProviderIdentity(sdkBaseUrl);
 
   if (routing.mode === "openai-compatible") {
     const { createOpenAI } = await import("@ai-sdk/openai");
-    const openai = createOpenAI({ baseURL: sdkBaseUrl, apiKey, fetch: customCompatibleFetch });
-    return { languageModel: openai.chat(routing.effectiveModel), effectiveModel: routing.effectiveModel };
+    const compatibleFetch = createCompatibleFetch({
+      isDeepSeek: providerIdentity === "deepseek",
+      reasoningEffort,
+    });
+    const openai = createOpenAI({ baseURL: sdkBaseUrl, apiKey, fetch: compatibleFetch });
+    return {
+      languageModel: openai.chat(routing.effectiveModel),
+      effectiveModel: routing.effectiveModel,
+      providerIdentity,
+    };
   }
 
   const { createGateway } = await import("@ai-sdk/gateway");
   const gateway = createGateway(gatewayOptions(env));
-  return { languageModel: gateway.languageModel(routing.effectiveModel), effectiveModel: routing.effectiveModel };
+  return {
+    languageModel: gateway.languageModel(routing.effectiveModel),
+    effectiveModel: routing.effectiveModel,
+    providerIdentity,
+  };
 }
 
 export async function createAiSdkDeepReadingProvider(env: RuntimeEnv = process.env): Promise<DeepReadingProvider> {
@@ -248,14 +346,20 @@ export async function createAiSdkDeepReadingProvider(env: RuntimeEnv = process.e
   const [{ generateText, Output }] = await Promise.all([import("ai")]);
   const model = required(env, "AI_MODEL_DEEP_READING");
   const maxOutputTokens = positiveInteger(env, "AI_MAX_OUTPUT_TOKENS");
+  const reasoningEffort = optionalReasoningEffort(env, "AI_REASONING_EFFORT_DEEP_READING");
+  const providerIdentity = resolveProviderIdentity(env.AI_SDK_GATEWAY_BASE_URL ?? "");
 
   return {
-    provider: "vercel-ai-gateway",
+    provider: providerIdentity,
     model,
     async generateReading(input, signal) {
       const prompt = buildDeepReadingPrompt(input);
       const timeoutMs = remainingProviderTimeout(input.deadlineAt);
-      const { languageModel, effectiveModel } = await resolveLanguageModel(model, env);
+      const { languageModel, effectiveModel, providerIdentity: resolvedProvider } = await resolveLanguageModel(
+        model,
+        env,
+        reasoningEffort,
+      );
       const result = await withAbortTimeout(
         timeoutMs,
         (effectiveSignal) => generateText({
@@ -271,12 +375,24 @@ export async function createAiSdkDeepReadingProvider(env: RuntimeEnv = process.e
         signal,
       );
       if (!result.output) throw new Error("AI_SCHEMA_INVALID");
+      const actualModel = responseModelId(result) ?? effectiveModel;
+      const thinkingType = resolvedProvider === "deepseek" && reasoningEffort
+        ? buildDeepSeekThinkingParams(reasoningEffort).thinking.type
+        : null;
       return {
         output: result.output,
         deterministicFacts: input.facts,
-        model: effectiveModel,
+        provider: resolvedProvider,
+        model: actualModel,
         requestId: providerRequestId(result),
         tokenUsage: usage(result.usage),
+        costMetadata: {
+          provider: resolvedProvider,
+          requestedModel: effectiveModel,
+          actualModel,
+          reasoningEffort: reasoningEffort ?? null,
+          thinkingType,
+        },
       };
     },
   };
@@ -304,6 +420,7 @@ export async function createAiSdkOutputReviewer(env: RuntimeEnv = process.env): 
   const [{ generateText, Output }] = await Promise.all([import("ai")]);
   const model = required(env, "AI_MODEL_OUTPUT_REVIEW");
   const maxOutputTokens = positiveInteger(env, "AI_MAX_REVIEW_OUTPUT_TOKENS");
+  const reasoningEffort = optionalReasoningEffort(env, "AI_REASONING_EFFORT_OUTPUT_REVIEW");
 
   return {
     reviewerModel: model,
@@ -312,7 +429,7 @@ export async function createAiSdkOutputReviewer(env: RuntimeEnv = process.env): 
         throw new Error("DEEP_READING_REVIEW_CONTEXT_UNAVAILABLE");
       }
       const timeoutMs = remainingProviderTimeout(input.deadlineAt);
-      const { languageModel } = await resolveLanguageModel(model, env);
+      const { languageModel } = await resolveLanguageModel(model, env, reasoningEffort);
       const requestedLocale = input.locale === "zh-Hans" ? "zh-Hans" : "en";
       const requiredOutputLanguage = requestedLocale === "zh-Hans"
         ? "Simplified Chinese (zh-Hans / 简体中文)"
