@@ -53,7 +53,7 @@ async function waitForPartnerRest(page,id){
   if(!root)return false;
   const moving=root.querySelector('[data-partner-state="entering"],[data-partner-state="exiting"]');
   return !moving&&root.querySelector('[data-partner-state="active"]')?.getAttribute('data-partner-id')===expected;
- },{timeout:30000},id);
+ },{timeout:12000},id);
 }
 async function openSceneHome(page,locale){
  const home=locale==='en'?'/':'/zh';
@@ -69,13 +69,10 @@ async function openSceneHome(page,locale){
  const partnership=await readPartnerSnapshot(page);
  check('Partnership label is static and outside links',partnership.tag==='DIV'&&Boolean(partnership.label)&&!partnership.labelInsideLink);
  check('Single partner viewport retained',Boolean(partnership.viewport));
- check('Six partner links retained',partnership.links.length===6);
+ check('Three partner links retained',partnership.links.length===3);
  check('Startup Fame partnership retained',partnership.links.some(link=>link.id==='startup-fame'&&link.href==='https://startupfa.me/s/quick-i-ching?utm_source=www.quickiching.com'&&link.src==='/partner-badges/startup-fame-featured-dark.webp'));
  check('Better Launch partnership retained',partnership.links.some(link=>link.id==='better-launch'&&link.href==='https://www.betterlaunch.co/product/quick-i-ching'&&link.src==='https://www.betterlaunch.co/badge-launching-gradient.svg'));
  check('Shipstry partnership retained',partnership.links.some(link=>link.id==='shipstry'&&link.href==='https://shipstry.com/'&&link.src==='https://shipstry.com/badges/featured.svg'));
- check('LaunchKiwi partnership retained',partnership.links.some(link=>link.id==='launchkiwi'&&link.href==='https://launchkiwi.com/p/quick-i-ching'&&link.src==='https://launchkiwi.com/badge-light.svg'));
- check('SaaS Cubes partnership retained',partnership.links.some(link=>link.id==='saas-cubes'&&link.href==='https://saascubes.com/'&&link.src==='https://saascubes.com/images/badges/badge-light.png'));
- check('LaunchBuck partnership retained',partnership.links.some(link=>link.id==='launchbuck'&&link.href==='https://launchbuck.com/p/quick-i-ching'&&link.src==='https://launchbuck.com/badges/card-light.png'));
  check('Partner links open safely',partnership.links.every(link=>link.target==='_blank'&&link.rel?.split(/\s+/).includes('noopener')&&link.rel?.split(/\s+/).includes('noreferrer')));
  check('Only one partner badge visible at rest',partnership.links.filter(link=>link.state==='active'&&link.opacity>.9&&link.pointerEvents==='auto').length===1&&partnership.links.filter(link=>link.opacity>.01).length===1);
  check('Partner viewport clips instead of scrolling',partnership.viewport?.overflowX==='hidden'&&partnership.viewport?.overflowY==='hidden');
@@ -116,9 +113,6 @@ async function verifyPartnerRotation(page,prefix,{verifyClicks=false}={}){
   ['startup-fame','https://startupfa.me/s/quick-i-ching?utm_source=www.quickiching.com'],
   ['better-launch','https://www.betterlaunch.co/product/quick-i-ching'],
   ['shipstry','https://shipstry.com/'],
-  ['launchkiwi','https://launchkiwi.com/p/quick-i-ching'],
-  ['saas-cubes','https://saascubes.com/'],
-  ['launchbuck','https://launchbuck.com/p/quick-i-ching'],
  ];
  for(const [id,href] of sequence){
   await waitForPartnerRest(page,id);
@@ -158,8 +152,8 @@ async function verifyPartnerFocusPauseResume(page,prefix){
  check(`${prefix}: resume preserves Startup Fame -> Better Launch`,true);
  await waitForPartnerRest(page,'shipstry');
  check(`${prefix}: resume preserves Better Launch -> Shipstry`,true);
- await waitForPartnerRest(page,'launchkiwi');
- check(`${prefix}: resume preserves Shipstry -> LaunchKiwi without skip or double timer`,true);
+ await waitForPartnerRest(page,'startup-fame');
+ check(`${prefix}: resume preserves Shipstry -> Startup Fame without skip or double timer`,true);
 }
 
 async function clickSceneDestination(page,locale,path){
@@ -287,7 +281,7 @@ try {
   check(`Latest ${prefix||'English'} Info page header preserved`,await page.$eval('body > header',node=>node.className.includes('infoHeader')&&!node.classList.contains('scene-navigation')));
  }
  check('No browser page errors',report.errors.length===0);
- const partnerRequestFailures=report.requestFailures.filter(item=>/startupfa\.me|betterlaunch\.co|shipstry\.com|launchkiwi\.com|saascubes\.com|launchbuck\.com/.test(item.url));
+ const partnerRequestFailures=report.requestFailures.filter(item=>/startupfa\.me|betterlaunch\.co|shipstry\.com/.test(item.url));
  check(`No partner badge request failures (${JSON.stringify(partnerRequestFailures)})`,partnerRequestFailures.length===0);
  report.status='PASS';
 } catch(error){report.status='FAIL';report.failure=String(error);process.exitCode=1;console.error(error);}
