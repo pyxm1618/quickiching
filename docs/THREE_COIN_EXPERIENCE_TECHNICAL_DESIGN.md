@@ -1,5 +1,7 @@
 # Quick I Ching 三枚铜钱主流程改版技术设计文档
 
+> **Current-reading note (2026-12-12):** This is the original Three-Coin redesign specification at its recorded baseline. Preserve approved design intent and historical decisions; do not treat earlier authentication-before-free-reveal, old history, or generation/context descriptions as current runtime contracts. See [PRD](PRD.md), [technical design](技术设计文档.md), and [documentation index](README.md) for current behavior after #152. Free reveal no longer requires login; paid Deep Reading still requires authenticated saved ownership and eligibility. The original specification is retained below.
+
 > 状态：与 `docs/THREE_COIN_EXPERIENCE_REDESIGN.md` 配套
 > 适用范围：首页单屏体验 + 三枚铜钱主流程表现层改造
 > 适用仓库：`pyxm1618/quickiching`

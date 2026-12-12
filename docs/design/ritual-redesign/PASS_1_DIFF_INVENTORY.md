@@ -1,5 +1,7 @@
 # Pass 1 — Complete Coverage / foreground difference inventory
 
+> **Historical reproduction note (2026-12-12):** The commands and measurements below describe the recorded historical checkpoint, not the current runtime. Retired task-local scripts can be recovered from the pinned [script archive links](../../README.md#retired-one-off-scripts). Do not run historical captures against current Main as current acceptance evidence.
+
 Base: `8329ef2f3dfe912a2a0e37fdcbaddb6e06f5bf66`. Performance checkpoint: `3911d3555c6bce582b4a9f5030421e4c0e943687`.
 Branch: `codex/three-coin-visual-phase3-5`. This inventory and the associated implementation form the new coverage checkpoint after 3911d355; no older baseline was restored.
 

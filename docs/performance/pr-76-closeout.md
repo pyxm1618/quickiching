@@ -1,5 +1,7 @@
 # PR #76 Performance Closeout
 
+> **Historical reproduction note (2026-12-12):** The commands and measurements below describe the recorded historical checkpoint, not the current runtime. Retired task-local scripts can be recovered from the pinned [script archive links](../README.md#retired-one-off-scripts). Do not run historical captures against current Main as current acceptance evidence.
+
 Starting Head: `05435e9faa8ae406d337bca2a4caf55f49d4469c`.
 
 Outcome: **PERFORMANCE CLOSEOUT NOT PASS**.

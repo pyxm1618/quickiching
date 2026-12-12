@@ -1,7 +1,7 @@
 # Quick I Ching 产品需求文档
 
 **版本：** Current SSOT
-**日期：** 2026-10-25
+**同步基线：** 2026-12-12 / Main `3fe151a6`（PR #152 已合并；代码合同不等于线上验收）
 **公开语言：** English + 简体中文
 **产品形态：** 多玩法 I Ching 在线起卦、文化解释与自我反思平台
 **当前产品状态：** Public SEO V1 + deployment-gated Commercial V2
@@ -24,12 +24,12 @@
 
 1. Three-Coin Method
 2. Yarrow Stalk Method
-3. Mei Hua Yi Shu — Current-Time Casting
+3. Mei Hua Yi Shu — Number + Local Double-Hour Casting
 4. Manual Cast — deterministic line input
 
 四种方法的免费闭环统一为：
 
-可选 Question-first → 完成六爻 → Primary Hexagram → Changing Lines → Relating Hexagram（存在动爻时）→ Free Basic Interpretation → 可选本地 History 保存。
+Question-first（铜钱、蓍草、手动可选择免费跳过；梅花当前入口要求输入问题）→ 完成六爻 → 统一 Result Choice → 免费解读（无需登录）或符合资格的付费 Deep Reading。免费展示本卦、动爻及存在时的之卦；登录用户完成正式账户保存后可在 My Readings 回看。未完成会话和有时限的 Pending Completed Reading 是恢复机制，不是浏览器本地历史产品。
 
 免费层至少展示：
 
@@ -46,36 +46,34 @@
 
 ### 1.2 Commercial V2 — deployment-gated 商业能力面
 
-Commercial V2 的能力由独立服务端开关控制，不阻断 Public SEO V1 的公开闭环。当前服务端 capability 为 `auth`、`checkout`、`webhookIngestion`、`paidDeepReading`、`reconcile`；每项只有在对应 server flag、依赖与配置门禁全部满足时才能启用，默认 fail closed：
+Commercial V2 不阻断 Public SEO V1。当前独立服务端 capability 为 `auth`、`checkout`、`webhookIngestion`、`paidDeepReading`、`reconcile`，依赖及配置必须满足才可启用，默认 fail closed。
 
-- 用户输入：起卦前冻结的一个核心问题，以及生成前补充的现实背景、选项、限制、顾虑和解释目标。
-- 高风险边界：医疗、法律、投资、紧急安全等不得由占卜替代专业决策。
-- 同一问题重复占问控制；原方案以 72 小时为产品方向。
-- anonymous → production auth → account binding。
-- production database 与持久化 reading history。
-- personalized AI Deep Reading：四种正式起卦方式统一支持；起卦方式本身不是资格条件。只要该次起卦具有有效锁定问题、完整且通过验证的确定性卦象、已正确保存并属于当前用户，且风险检查、可用 credit 与 paid Deep Reading capability 均满足要求，就进入同一套生成流程，结合用户问题、背景、目标、确定性卦象事实和 Quick I Ching 知识材料。
-- Production AI Gateway / model provider 与生成质量验证。
-- Payment / credits；原商业方案保留 1 / 3 / 5 次包方向。
-- 后台生成任务、失败释放 entitlement、成功后固定保存。
-- 质量复核与 replacement credit 机制。
-- 隐私删除、账户删除、支付账本、退款/争议等商业运营能力。
-- 商业安全、rate limit、anti-abuse、支持、监控和事故处置。
-
-任何 Commercial V2 capability 在 production 开启前，都必须完成对应的法律、支付、隐私、AI、账户安全和数据持久化专项验收；仓库中存在实现不等于生产能力已启用。
+- 用户输入为一个与本次起卦锁定的核心问题；背景、选项等可写在同一问题内，不另设生成前背景问卷或 24 字背景门槛。
+- 医疗、法律、投资决策及紧急安全风险不得由占卜替代专业支持。需要澄清或不符合资格时不创建付费任务。
+- 账号支持 Google OAuth / Email Magic Link（依部署能力）；完成正式保存的读卦记录进入账户历史。不存在独立本地 History 产品。
+- 四种正式方法统一支持 Deep Reading；有效锁定问题、完整并经校验的确定性卦象、账户归属、风险、可用次数与 capability 为共同准入条件。
+- 1 / 3 / 5 次一次性次数包，当前服务器目录 USD 2.99 / 6.99 / 9.99，付款成功起 12 个月有效；实际展示及 Provider mapping 以服务端目录及部署验收为准。
+- 任务、预留、审核、交付、失败释放、退款与支付账本均由服务端控制。隐私删除、风控、限流、支持及监控遵循当前实施与正式运行手册。
+- 生产开启仍须完成相应安全、支付、AI、持久化和真实账户验收；代码合并不等于线上商业能力可用。
 
 ### 1.3 P0 Deep Reading 商品合同
 
-- 免费内容可以完整、有用且不故意删减；必须说明它解释的是卦象本身，并未针对用户的具体处境进行解释。免费起卦不得调用模型。
-- 付费价值是“这次卦象与你的具体问题和处境之间是什么关系”，不是报告长度或固定模块数。
-- `coreQuestionAtCast` 在第一次不可逆随机结果前收集并在该结果产生时冻结。不同问题必须新起一卦；生成前允许补充 Context Enrichment，但不可覆盖核心问题。
-- 生成需要核心问题和至少 24 个字符的现实背景。输入不足或风险阻断时，不创建生成任务、不预留额度。
-- Deep Reading 在单一事务中创建加密、不可变 `deepReadingContextSnapshot`，包含核心问题、补充背景、目标、场景、cast method/version、六爻事实、知识版本、时间戳和风险分类。重试沿用原快照；页面后续编辑不能改变报告输入。
-- Deep Reading 不以起卦方式作为资格条件。Three-Coin、Yarrow Stalks、Mei Hua Yi Shu、Manual Cast 在具备有效锁定问题、完整确定性卦象并满足持久化归属、风险、credit 与 capability 条件时，统一进入同一套 Deep Reading；四种方法的免费解读仍保持完整可用。
-- 模型接收六十四卦知识 bundle、实际动爻材料、确定性卦象事实和用户快照。每项实质性卦象解读必须引用快照中的 evidence ID；无效、跨卦或非实际动爻引用必须失败，不补造 citation。
-- 输出覆盖直接回应、处境映射、关键张力、条件性方向、可观察信号、低风险反思、不确定性边界和可追溯依据。Reviewer 验证问题相关性、背景忠实度、依据、连贯性、可行动性、不确定性及语言。
-- 成功交付后才消费预留额度；生成、审核或投递失败则释放额度。5 分钟 deadline、幂等 job、单个 active job、失败重试和历史快照恢复均由服务端执行。
-- 六爻成功写入浏览器会话并完成展示后，Three-Coin 流程直接进入统一结果页。该页在完整免费卦象详情之前展示 Deep Reading 的输入、生成、完成或失败状态；已完成报告优先显示，底层卦象可作为依据继续查看。
-- 生产付费、支付、账号或 provider 是否开放仍由当前部署能力决定；仓库实现和 readiness 不能替代生产 provider / account 验收。
+- 免费内容完整解释卦象，不调用 AI，不将一般解释冒充用户个人处境的答案。付费价值是结合本次问题、卦象与真实依据的个性化解释，而非固定字数或模块数量。
+- 核心问题锁定点：铜钱第一掷、蓍草第一变、梅花确认并起卦、手动两种模式提交完整卦象时。锁定后不可改变问题；新问题必须新起一卦。
+- 未填写问题的已完成卦只能免费解读，入口先提示重新起卦，不以登录或购买作为补救。当前付费问题合同：含 CJK 字符的文本去空白、标点、符号后至少 2 个有效 code point，其他文本 trim 后至少 8 个 code point；最多 1000 字符。长度合格不等于语义合格，仍须风险检查。
+- 当前请求仅包含 locale；服务从已保存且属于本人账户的起卦恢复锁定问题和经完整性校验的确定性卦象。加密 `deep-reading-context-v2` 快照包含问题、scene、方法/版本、facts、locale、知识及风险版本/结果与时间；不再依赖旧背景问卷或 72 小时 question lock。
+- 模型接收本次锁定问题、确定性 facts、locale 和依据 bundle；不得凭空编造用户背景。报告 `deep-reading-v3` 包含 directAnswer、whyThisReading、whatMattersMost、whatToDoNext、uncertaintyAndBoundaries、interpretiveBasisReferences、disclaimer。证据 ID 必须真实、属于该卦和实际动爻范围；乾坤全动可引用独立用九/用六依据。
+- 英文正文/要点及免责下限 80/20；简体中文 40/10；具体上下限以 `src/domain/generation/deep-reading-contract.ts` 为准，生成及落库均按 locale 校验并由 Reviewer 审核。报告界面保留完整正文、展示依据及免责声明，不混入未本地化知识库文本挤占正文。
+- 每次符合资格的生成预留一次；成功交付后正式扣除，失败或超时释放。5 分钟服务端 deadline、幂等任务、同卦单一活跃任务、用户限流和租约由服务端执行。页面重载恢复正在生成的任务，余额以服务端为准；轮询有边界。
+- 未完成且无活跃任务、经资格检查后，可切换 locale 重试；新快照、新任务、预留和新旧 Hash 审计关联在同一事务中建立，锁定问题与卦象保持不变。已交付报告优先返回，不重新生成或扣费。
+- 四法完成后使用统一 `/readings/choice?session=…`；`/readings/result` 是免费页，`/readings/deep` 是深度解读页，均按确切 session 解析。Free 无需登录，Deep 必须登录、保存及通过所有资格门禁。已交付历史记录在 My Readings 直接进入报告。历史只读兼容严格限于已验证组合（见 [#148 报告](reports/2026-12-07-historical-deep-reading-readonly.md)）。
+- 付款返回按当前账户匹配的订单权威 paid 状态确认，临时失败保留上下文，明确不可重试的 checkout 终态允许新购买。支付和退款资金合同以 [运行手册](PAYMENT_CLOSEOUT_RUNBOOK.md) 为准。
+
+### 1.4 本轮收口和明确延期
+
+PR #152 的独立 Audit 2 已在确切候选上 FINAL PASS，合并代码为 `3fe151a6`。详见 [最终裁决](https://github.com/pyxm1618/quickiching/pull/152#issuecomment-7645686241)；该裁决仅限代码合并，不代表真实生产 Provider 端到端、模型语义质量或完整视觉验收。
+
+继续保留的六项延期：每日一次 Cron、跨独立 WebView/设备 Magic Link 恢复、临时预留退款申请重新筛查政策、Deep Reading 专属 Lighthouse 门禁、历史分页、剩余非阻断 UI/移动端性能。长期未付款归档截止策略尚待 Owner 决策；不因单次 not_found 或订单年龄永久丢失恢复资格。
 
 ---
 
@@ -98,7 +96,7 @@ Commercial V2 的能力由独立服务端开关控制，不阻断 Public SEO V1 
 - `/zh/guides/*` — 对应 3 个公开指南页
 - `/zh/hexagrams` — 简体中文六十四卦目录
 - `/zh/hexagrams/[fixed-slug]` — 64 个简体中文卦象详情页
-- `/history` — browser-only saved readings; private, noindex, excluded from sitemap
+- `/readings/choice`、`/readings/result`、`/readings/deep`、`/my-readings`、`/account`、`/signin`、`/signup`、`/pricing` 及对应 `/zh` 路径 — 非索引业务/工具面，不进入 sitemap。帮助、关于、隐私、条款及可接受使用政策为非索引双语 Info 页面。
 
 等价的英文/中文页面使用 self-canonical、双向 `hreflang` 和 `x-default`；英中公开 SEO 页面按路由注册表提供一一对应的 canonical 与双向 `hreflang`。
 
@@ -122,21 +120,11 @@ H1:
 
 ### 2.3 首页内容顺序
 
-1. Header
-2. H1 + 极简介绍
-3. Optional Question-first + 完整 Three-Coin Tool
-4. 免费结果区域
-5. Other I Ching Casting Methods
-6. How I Ching Online Readings Work
-7. Understanding Your Reading
-8. Common Questions About I Ching Online
-9. Footer
-
-首页不以 Pricing、Preview、Coming Soon 或商业状态说明为主要内容。
+首页采用单一三枚铜钱仪式入口，含正式标题、Question-first / 确认 / 起爻状态、共享导航和公开起卦指南及示例。Other Methods 和 Info 由导航体系统一承载；完成起卦进入独立 Result Choice / Free / Deep 路由。首页不以 Pricing、Preview、Coming Soon 或商业状态说明为主要内容。
 
 ### 2.4 方法页
 
-每个方法页必须同时是工具页与独立 SEO 页面，并具备独立 Title / Description / H1 / intro / 原理 / 真正工具 / 结果说明 / Related Guides / 描述性内链。
+每个方法页保留独立 SEO 信息、真实原理与描述性内链。Three-Coin 方法详情是解释与首页正式起卦 CTA，不另设重复起卦实现；其余三法使用各自正式工具。
 
 ---
 
@@ -167,23 +155,13 @@ Public V1 使用 `yarrow-zhu-xi-digital-v2`：
 
 ### 3.3 Mei Hua Yi Shu
 
-Public V1 使用 `quickiching-gregorian-current-time-v2`，产品和中文界面统一称为“梅花易数公历适配版”，不是笼统的“唯一标准梅花易数”：
+当前版本 `mei-hua-number-moment-classical-v1`（`mei_hua_number_time`），采用《梅花易数》卷一物数占例的数字与时辰规则，而非旧公历年月日时法。
 
-- current-time only
-- user-confirmed IANA timezone
-- Gregorian civil calendar
-- Gregorian year → terrestrial-branch ordinal，2020 = Zi = 1
-- Gregorian month/day
-- Zi hour = 23:00–00:59
-- 23:00 按下一 Gregorian formula date 计算
-- lunar calendar 不使用
-- lunar leap month 不适用
-- Gregorian leap day 正常处理
-- DST 按 IANA timezone / Intl 处理
+用户选择一个正整数，确认时锁定 UTC 毫秒时间与浏览器 IANA 时区。本地时辰序号子=1（23:00–00:59）至亥=12。上卦=数字除八余数；下卦=时辰序号除八余数；动爻=(数字+时辰序号)除六余数；余数为零分别取八/六。年月日不参与运算。六爻和之卦由共享 King Wen 计算，服务器保存时重新验证。历史 Gregorian `mei_hua_current_time` 只读兼容，不可用于新生成。来源与边界见 [provenance](PUBLIC_SEO_V1_PROVENANCE.md) 与 [算法记录](qa/mei-hua-78/ALGORITHM.md)。
 
-传统年月日時起例的数字结构保留：年月日取上卦；加时取下卦；总数除六取动爻。
+### 3.4 Manual Cast
 
-详细算法 provenance：`docs/PUBLIC_SEO_V1_PROVENANCE.md`；经典中文文本来源和 384 条爻辞核对记录：`docs/PUBLIC_READING_CLASSICAL_PROVENANCE.md`。
+`manual-cast-v1` 支持输入六爻值，或输入本卦和动爻位置。仅做确定性映射和校验，不随机产生卦象；在提交完整卦象时锁定问题。
 
 ---
 
@@ -193,7 +171,7 @@ Public V1 不公开复制未经许可的现代英文 I Ching 译文。
 
 基础解读使用 Quick I Ching 原创简洁文本，只解释一般 hexagram theme 与结构变化，不读取用户私人上下文。
 
-Commercial V2 的付费价值边界：在用户明确提交的具体情境与目标上做个性化深度解释。
+Commercial V2 的付费价值边界：围绕用户明确提交并锁定的核心问题进行有依据的个性化深度解释；不捏造未提交的情境或目标。
 
 ---
 
@@ -206,7 +184,7 @@ Commercial V2 的付费价值边界：在用户明确提交的具体情境与目
 - 不制造焦虑依赖
 - 不鼓励为了追求喜欢的答案不断重复占问
 
-Public V1 Legal / Help 页面必须描述当前真实状态：browser-only History 可以显式保存；production auth/payment/cloud history 与 Deep Reading 是否开放需按当前 capability / provider 状态描述。免费阅读绝不发送 AI 请求；付费问题、快照和 provider 处理规则须完整披露。
+Public V1 Legal / Help 页面描述当前真实状态：临时浏览器会话与 Pending 恢复不构成本地历史；账户历史、支付和 Deep Reading 按实际 capability / provider 状态描述。免费阅读绝不发送 AI 请求；付费问题、快照和 provider 处理规则须完整披露。
 
 ---
 
@@ -234,10 +212,10 @@ Public SEO V1 不为了“完整”而默认启用：
 
 - 未配置并未通过安全门禁的 production AI deep reading
 - payment / credits / checkout
-- production auth / account / cloud history（browser-only local History 属于 Public P0）
-- Liu Yao / Wen Wang Gua / 数字起卦 / 每日一卦
+- 未配置的 production auth / account / cloud history
+- 额外 Liu Yao / Wen Wang Gua / 独立于现行梅花的数字起卦方法 / 每日一卦
 - AI chat oracle
-- community / subscription / CMS / 额外语言和中文全站本地化
+- community / subscription / CMS / 英语和简体中文以外的额外语言
 - 384 个爻级运行时详情页或 4096 个卦变详情页
 
 ---

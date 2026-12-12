@@ -14,12 +14,12 @@ Quick I Ching is a production **I Ching online** application with four casting m
 
 ## Public casting methods
 
-1. `/` and `/methods/three-coin` — Three-Coin Method
+1. `/` — Three-Coin Method; `/methods/three-coin` is the explanatory SEO page and links to the single casting entry
 2. `/methods/yarrow-stalks` — Yarrow Stalk Method
-3. `/methods/mei-hua-yi-shu` — Mei Hua Yi Shu Gregorian current-time adaptation
+3. `/methods/mei-hua-yi-shu` — Mei Hua Yi Shu, classical object-number plus local double-hour convention
 4. `/methods/manual-cast` — deterministic Manual Cast
 
-All four free methods use the same shared King Wen mapping and primary / relating hexagram computation.
+All four free methods use the same shared King Wen mapping and primary / relating hexagram computation. Mei Hua seals the chosen positive integer, confirmation instant and IANA time zone; year/month/day are not arithmetic inputs. The retired Gregorian current-time method is not a new-cast option. Manual Cast accepts either six line values or a primary hexagram plus changing-line positions.
 
 The free interpretation explains the cast itself. It does not use the user's private situation as model input and does not require sign-in, payment, credits, a production database, or an AI request.
 
@@ -51,20 +51,23 @@ Commercial, account, reading-result, and other private utility surfaces are excl
 
 ## Reading and account surfaces
 
-- Free reading results use the unified private result experience.
-- `/my-readings` is the account-backed reading history surface and requires an authenticated user.
+- `/readings/choice?session=…` is the shared completion choice; `/readings/result?session=…` is Free Reading and `/readings/deep?session=…` is Deep Reading. Each resolves the exact cast identity and has a Simplified Chinese counterpart under `/zh`.
+- Free Reading is available without authentication. In-progress method state uses sessionStorage; a verified completed-but-not-yet-saved cast uses exact-ID localStorage with a 60-minute TTL, not a browser history product.
+- `/my-readings` is authenticated account-backed history; delivered paid reports are labelled and link directly to their Deep Reading.
 - Account, sign-in, pricing, purchase-return, and reading-management surfaces have English and Simplified Chinese counterparts where implemented.
 - The former browser-only `/history` description is no longer the current account-history model.
 
 ## Deep Reading
 
-Deep Reading is the paid, situation-aware interpretation product. It connects a frozen core question and user-supplied context to the exact cast and cited I Ching source material.
+Deep Reading is the paid, question-aware interpretation product. It connects the locked core question (including any situation details entered in that question) to the exact cast and cited I Ching source material. There is no separate context-enrichment questionnaire in the current generation request.
 
-The current product contract is method-independent: Three-Coin, Yarrow Stalk, Mei Hua Yi Shu, and Manual Cast can enter the same Deep Reading flow when the reading has the required locked question, complete deterministic cast facts, persisted ownership, risk clearance, available credit, and enabled commercial capabilities.
+All four current methods share the same eligibility contract: a valid locked question, complete verified deterministic cast facts, persisted ownership, risk clearance, one available credit, and enabled commercial capabilities. Question locking occurs at the first toss (Three-Coin), first change (Yarrow Stalk), Confirm & Cast (Mei Hua), or submission of the completed hexagram (both Manual Cast modes). A cast without a question is free-only; a new question requires a new cast.
 
-Deep Reading generation is server-side and fail-closed. A successful reading consumes a reserved credit only after successful completion; failed or timed-out generation releases the reservation.
+The active encrypted input snapshot is `deep-reading-context-v2` and newly generated reports are `deep-reading-v3`. For questions containing CJK characters, the validator requires at least two non-whitespace/non-punctuation/non-symbol code points; otherwise at least eight trimmed code points are required, subject to the 1,000-character limit. English and Simplified Chinese generation have locale-specific schema and reviewer validation. The result displays interpretive evidence references and a disclaimer.
 
-Production availability is controlled by server-side capability resolution. Repository implementation, UI presence, or a green readiness check does not by itself prove that a live commercial provider capability is enabled.
+Generation, review, delivery, and credit consumption are server-authoritative. An active generation is restored after reload; failed or timed-out work releases the reservation. A failed attempt may retry in another language only before delivery and without an active job, preserving the locked question, facts and audit lineage. A delivered report is returned without regeneration or a second debit. Only explicitly supported historical reports are readable, including the two read-only combinations documented in [historical compatibility](docs/reports/2026-12-07-historical-deep-reading-readonly.md).
+
+Production availability is controlled by server-side capability resolution. Implementation and green CI are not proof of live provider availability or semantic quality.
 
 ## Pricing and payments
 
@@ -72,7 +75,7 @@ Quick I Ching implements one-time Deep Reading credit packs and a formal pricing
 
 Checkout availability is capability-gated. When checkout is disabled or its required provider configuration is invalid, the product remains unavailable rather than falling back to an unsafe payment path.
 
-Waffo is the approved payment integration for the current one-time credit-pack implementation. Provider payment state, amount, currency, entitlement grant, refund eligibility, and refund settlement remain server-authoritative.
+Waffo is the approved payment integration for the current one-time credit-pack implementation (1 / 3 / 5 credits; see the server catalog). Provider payment state, amount, currency, entitlement grant, refund eligibility, and refund settlement remain server-authoritative. The return page confirms only the authenticated matching paid order, not an increase in balance. Missed-payment recovery rotates unresolved orders, including timeouts and not_found, rather than closing them on an arbitrary age threshold; refund decisions and one-shot Merchant dispatch remain separate.
 
 Operational payment rules are documented in `docs/PAYMENT_CLOSEOUT_RUNBOOK.md`.
 
@@ -80,7 +83,7 @@ Operational payment rules are documented in `docs/PAYMENT_CLOSEOUT_RUNBOOK.md`.
 
 Public readings are framed as reflection rather than deterministic prediction and are not medical, legal, financial, or safety advice.
 
-Risk checks and commercial eligibility are handled before paid generation. A blocked or insufficient-context Deep Reading must not create a generation job or consume a credit.
+Risk checks and commercial eligibility are handled before paid generation. A blocked or invalid-question Deep Reading must not create a generation job or consume a credit. Account deletion erases question/report content and authentication records, redacts refund reasons and retains necessary pseudonymous financial/audit records under the privacy policy.
 
 ## Domain architecture
 
@@ -111,9 +114,9 @@ Casting-algorithm and content provenance are documented in:
 - Vitest
 - Better Auth 1.7.25
 - Drizzle ORM 0.45.x + PostgreSQL
-- AI SDK
 - Waffo Pancake TS 0.19.1
 - Vercel Workflow 4.8.5
+- AI SDK 7.0.77, Resend 6.22.0, Three.js 0.186.x
 
 ## Deployment and capability model
 
@@ -142,6 +145,8 @@ bun install --frozen-lockfile
 bun run lint
 bun run typecheck
 bun run test
+# PostgreSQL 16 executables (initdb, pg_ctl, createdb) must be on PATH; the script creates and removes its own isolated databases:
+bun run test:postgres:serial
 bun run build
 bun run verify:classical-sources
 bun run indexnow
@@ -149,9 +154,11 @@ bun run indexnow
 
 `bun run indexnow` is dry-run first. Production submission should only be used under the repository's release and audit controls.
 
-CI additionally selects and runs targeted database, reading, public SEO, account/info, payment, hexagram-detail, and performance gates based on the changed files.
+CI selects targeted database, reading/lifecycle, navigation, localized browser, public SEO, account/info, payment/refund, security, hexagram and performance gates based on actual changed files. Do not treat a skipped gate as a pass. The daily reconcile schedule and known deferred work are documented in the [current product and technical references](docs/README.md).
 
 ## Sources of truth
+
+See the [documentation and script index](docs/README.md) for current contracts, historical specifications/evidence and retired local tools. Historical reports are not current release instructions.
 
 - Product requirements: `docs/PRD.md`
 - Technical design: `docs/技术设计文档.md`

@@ -1,5 +1,7 @@
 # Quick I Ching Navigation / Surface Authority
 
+> **Implementation cross-reference (2026-12-12):** The original planning status and baseline below are preserved as the frozen navigation authority record. Subsequent implementation is recorded in PRs [#117](https://github.com/pyxm1618/quickiching/pull/117), [#121](https://github.com/pyxm1618/quickiching/pull/121), [#123](https://github.com/pyxm1618/quickiching/pull/123), [#128](https://github.com/pyxm1618/quickiching/pull/128), [#137](https://github.com/pyxm1618/quickiching/pull/137) and [#152](https://github.com/pyxm1618/quickiching/pull/152). For the actual current runtime, including free reveal without authentication, exact-ID pending completion, purchase-return recovery and deep eligibility, consult [PRD](../PRD.md) and [technical design](../技术设计文档.md); preserve effective navigation ownership rules. This note does not rewrite the frozen historical decisions or claim new visual acceptance.
+
 Status: AUTHORITATIVE PLANNING SPEC — READY FOR INDEPENDENT AUTHORITY RE-AUDIT
 Repository: pyxm1618/quickiching
 Authority baseline: f28c4476144c0a2f0f801a89977101e1283189a4

@@ -1,6 +1,6 @@
 # Quick I Ching Payment Operations Runbook
 
-Status: current Commercial V2 payment operations contract. This document describes the deployment-gated one-time credit-pack system only. It does not introduce subscriptions.
+Status: current Commercial V2 payment operations contract (runtime synchronized 2026-12-12, post #152). This document describes the deployment-gated one-time credit-pack system only. It does not introduce subscriptions.
 
 ## Product truth
 
@@ -25,7 +25,7 @@ Required Waffo configuration is server-only: merchant ID, private key, store ID,
 
 ## Checkout and payment authority
 
-Checkout uses a stable client transaction request ID stored per pack in `sessionStorage`. Retry, refresh, network timeout, rate limit, or HTTP 409 retains that request ID. It is cleared only after an authoritative checkout handoff or before authentication where no checkout could have been created.
+Checkout uses a stable client transaction request ID stored per pack in `sessionStorage`. Retry, refresh, network timeout, rate limit and retryable HTTP 409 retain that request ID. An explicit non-retryable terminal/expired checkout conflict retires the stale request identity so a new click can start a new purchase. It is also cleared after authoritative checkout handoff or before authentication where no checkout could have been created. Return context is stored in sessionStorage and localStorage when available. The return page checks the matching order for the authenticated account via `/api/user/me?orderId=…`; only `paid` confirms receipt, never a balance increase alone. Temporary lookup/auth unavailability preserves recovery context and order ID for retry. Cross-device/isolated WebView recovery is not guaranteed.
 
 The server owns product key -> quantity/amount/currency/provider-product mapping. Waffo checkout receives the internal payment order ID as the merchant order reference.
 
@@ -40,7 +40,7 @@ Both paths must strictly match environment, store, merchant order reference, buy
 
 The signed Waffo payload `eventId` is the business-event dedupe identity. Delivery `id` is retained separately for delivery diagnostics.
 
-Business uniqueness is `(provider, provider_environment, event_id)`. A duplicate event with the same canonical payload is a no-op. Reuse of the same business `eventId` with conflicting payload/type is fail-closed into a durable conflict and financial review.
+Unsupported verified events are recorded as ignored, without launching an outbox workflow. Business uniqueness is `(provider, provider_environment, event_id)`. A duplicate event with the same canonical payload is a no-op. Reuse of the same business `eventId` with conflicting payload/type is fail-closed into a durable conflict and financial review.
 
 Webhook verification uses the raw request body and the configured Waffo environment. Invalid signature, stale/future timestamp outside the locked SDK contract, wrong environment, wrong store, identity mismatch, or replay conflict never grants or revokes credits.
 
@@ -60,7 +60,9 @@ Creating a task does not permanently consume a credit. Only a successfully final
 
 ## Missed-payment recovery
 
-Reconcile runs authenticated Waffo payment reads before stale checkout cleanup. A provider-read success can settle the local one-time order and grant its entitlement without fabricating a webhook inbox row or event ID. `not_found`, pending, ambiguous, multiple, or contract-mismatched provider results do not grant credits and remain fail-closed/reviewable.
+Reconcile runs authenticated Waffo payment reads before stale checkout cleanup. A provider-read success can settle the local one-time order and grant its entitlement without fabricating a webhook inbox row or event ID. `not_found`, pending, timeout, ambiguous, multiple, or contract-mismatched provider results do not grant credits. Recoverable not_found/pending/timeout candidates rotate by updated_at; transient read failures remain recoverable, and ambiguous/contract errors are routed to financial review. Checkout cleanup does not reset queue rotation. Only an authenticated, matched provider terminal failed/canceled payment may be classified confirmed unpaid. No automatic not_found cutoff (including 24 hours) is approved; later legitimate payment must remain recoverable. Long-term archive policy requires Owner approval.
+
+The scheduled sweep runs daily at UTC 00:00. The default 10-second service budget reserves time for local cleanup; when payment and refund recovery are both present, their remote budget is divided and deadlines/abort signals bound provider reads. This provides progress opportunity, not a guaranteed wall-clock or settlement SLA under all workloads. Durable outbox processing and per-reading GET timeout recovery remain separate mechanisms.
 
 ## Refund policy
 
@@ -74,7 +76,7 @@ User policy:
 
 A browser refund request only creates/returns a local `refund_intent`. It never calls Waffo refund creation.
 
-A request with partially consumed, reserved, or otherwise unavailable source credits is `manual_exception`. Quick I Ching does not invent prorated refunds or deduct unrelated credits. Operator approval of a manual exception is blocked until an explicit policy decision exists outside this runbook.
+A request with partially consumed, reserved, or otherwise unavailable source credits is `manual_exception`. Quick I Ching does not invent prorated refunds or deduct unrelated credits. Operator approval of a manual exception is blocked until an explicit policy decision exists outside this runbook. If a temporary reservation is later released, the existing intent is not automatically rescreened and a repeat application returns the existing intent; no automatic retry is currently implemented. This customer-recovery policy is explicitly deferred, not a claim of implemented retry.
 
 ## Provider refund write fence
 
@@ -119,7 +121,7 @@ Ambiguous/dispatched/confirmed intents are reconciled by authenticated provider 
 
 Provider-read correlation must prove the local refund intent, payment/order identity, environment/store, full amount/currency, provider ticket/refund identity, and merchant correlation. Zero, multiple, mismatched, or contradictory records fail closed.
 
-Webhook settlement and provider-read settlement call the same refund settlement core. Replay order is safe in all directions:
+Webhook settlement and provider-read settlement call the same refund settlement core. A provider-initiated refund without an existing intent is validated against buyer/order/environment/store/product/amount/currency/tax facts before intent creation; an out-of-order refund for a not-yet-paid checkout is deferred, and unmatched refund.failed does not fabricate an approved intent. Invalid or conflicting associations remain fail-closed. Missing webhook provider references do not erase an existing ticket/refund reference. Replay order is safe in all directions:
 
 - webhook first -> later provider read is no-op/reference enrichment only;
 - provider read first -> late webhook is no-op;
