@@ -58,6 +58,33 @@ const PARTNER_BADGES = [
     enLabel: "Open Shipstry",
     zhLabel: "打开第三个合作伙伴网站",
   },
+  {
+    id: "launchkiwi",
+    href: "https://launchkiwi.com/p/quick-i-ching",
+    src: "https://launchkiwi.com/badge-light.svg",
+    width: 198,
+    height: 62,
+    enLabel: "Open LaunchKiwi",
+    zhLabel: "打开第四个合作伙伴网站",
+  },
+  {
+    id: "saas-cubes",
+    href: "https://saascubes.com/",
+    src: "https://saascubes.com/images/badges/badge-light.png",
+    width: 175,
+    height: 54,
+    enLabel: "Open SaaS Cubes",
+    zhLabel: "打开第五个合作伙伴网站",
+  },
+  {
+    id: "launchbuck",
+    href: "https://launchbuck.com/p/quick-i-ching",
+    src: "https://launchbuck.com/badges/card-light.png",
+    width: 190,
+    height: 58,
+    enLabel: "Open LaunchBuck",
+    zhLabel: "打开第六个合作伙伴网站",
+  },
 ] as const;
 
 type PartnerBadgeState = "active" | "next" | "entering" | "exiting" | "hidden";
