@@ -1,8 +1,8 @@
 # Public SEO V1 provenance
 
-Updated: 2026-10-25
+Updated: 2026-12-12 (post-#152 runtime cross-check; original classical sources retained)
 
-This file records the rules and content provenance used by the credential-free Public SEO V1. It is intentionally narrower than the future Commercial V2 design.
+This file records the rules and content provenance used by the credential-free Public SEO V1. It is intentionally narrower than the deployment-gated Commercial V2 implementation.
 
 ## Three-Coin Method
 
@@ -54,39 +54,24 @@ The resulting line probabilities are exactly:
 
 The implementation consumes one unbiased integer sample per change from a sample space divisible by the reachable conditional split counts. The same draw determines both the target removal class and a valid split inside that class, avoiding a hidden modulo bias while preserving the existing replay/idempotency expectation that one random integer is consumed per change.
 
-The implementation records conservation data for every change and Public V1 persists unfinished progress only in browser `sessionStorage`. Completed readings are saved only after an explicit user action into browser `localStorage`, capped at 50 records; there is no database, account, cloud history, or `/readings/[local-id]` route.
+The implementation records conservation data for every change. Unfinished progress uses method-specific browser sessionStorage; explicit Resume restores it. Completed casts use an exact-ID Pending Completed Reading localStorage handoff (60-minute TTL), not a local history product. Free remains credential-free; authenticated account saves and My Readings are separate from that handoff.
 
-## Mei Hua Yi Shu — Gregorian adapter for current-time casting
+## Mei Hua Yi Shu — number and confirmed local double-hour
 
-Primary textual basis for the arithmetic:
+The active implementation is `src/domain/casting/mei-hua/number-time.ts`, method `mei_hua_number_time`, algorithm `mei-hua-number-moment-classical-v1`, convention `mei-hua-classical-object-number-hour-v1`.
 
-- *Mei Hua Yi Shu*, volume 1, “年月日時起例”: year is numbered Zi=1 through Hai=12; month and day are added for the upper trigram; hour branch is added for the lower trigram; the full sum modulo 6 selects the moving line. Wikisource: https://zh.wikisource.org/wiki/%E6%A2%85%E8%8A%B1%E6%98%93%E6%95%B8/%E5%8D%B7%E4%B8%80
+Primary basis: *Mei Hua Yi Shu*, volume 1, “物数占例”, “周易卦数”, “卦以八除”, “爻以六除” and the double-hour numbering in “年月日时起例”: https://zh.wikisource.org/wiki/%E6%A2%85%E8%8A%B1%E6%98%93%E6%95%B8/%E5%8D%B7%E4%B8%80 . See the adopted rule and textual cross-checks in [PR #78 algorithm record](qa/mei-hua-78/ALGORITHM.md).
 
-The classical arithmetic does not, by itself, settle every calendar/timezone convention required by a global web application. Public V1 therefore names and fixes its own convention instead of calling it the only standard implementation.
+Inputs are the user's positive integer and the exact UTC millisecond and browser IANA timezone at confirmation. Convert the instant to local civil hour with Intl, then use the Earthly-Branch double-hour ordinal Zi=1 (23:00–00:59) through Hai=12 (21:00–22:59).
 
-### `quickiching-gregorian-current-time-v2`
+- Upper trigram = user number modulo 8 (zero → 8).
+- Lower trigram = local double-hour ordinal modulo 8 (zero → 8).
+- Moving line = (user number + double-hour ordinal) modulo 6 (zero → 6).
+- Trigram numbering: Qian 1, Dui 2, Li 3, Zhen 4, Xun 5, Kan 6, Gen 7, Kun 8.
 
-- Instant: current browser time only; no historical backfill UI.
-- Timezone: user-confirmed IANA timezone.
-- Calendar: Gregorian civil calendar.
-- Year number: Gregorian year converted to terrestrial-branch ordinal with 2020 = Zi = 1, then cycling 1..12.
-- Month: Gregorian month 1..12.
-- Day: Gregorian civil day.
-- Hour branch: Zi=1 at 23:00–00:59, Chou=2 at 01:00–02:59, continuing through Hai=12.
-- Zi-hour rollover: 23:00 uses the next Gregorian formula date; 00:00 remains that civil date.
-- Lunar calendar: not used by this convention.
-- Lunar leap month: not applicable because lunar months are not used.
-- Gregorian leap day: treated as an ordinary Gregorian civil date.
-- DST: resolved by `Intl.DateTimeFormat` using the chosen IANA timezone.
+Year, month and day do not enter the formula; no lunar calendar or date rollover arithmetic is used. IANA timezone conversion accounts for local offsets. The sealed inputs are reproducible; the server recomputes and rejects mismatched client facts. This is a documented computational convention, not an assertion that all Mei Hua schools use the same rule.
 
-Formula:
-
-- upper trigram = `(yearBranch + month + day) mod 8`, zero remainder => 8
-- lower trigram = `(yearBranch + month + day + hourBranch) mod 8`, zero remainder => 8
-- moving line = `(yearBranch + month + day + hourBranch) mod 6`, zero remainder => 6
-- trigram numbers: Qian 1, Dui 2, Li 3, Zhen 4, Xun 5, Kan 6, Gen 7, Kun 8
-
-This is a stable, testable Quick I Ching convention. The Chinese product label is “梅花易数公历适配版”; it is not a claim of exclusivity or equivalence across Mei Hua schools.
+The former Gregorian current-time convention (`mei_hua_current_time` / `mei-hua-gregorian-current-time-v2`) is retired for new casts. Its original description remains available in the [historical version of this provenance document](https://github.com/pyxm1618/quickiching/blob/3fe151a62b847bc540cad2daa597777b8c40b249/docs/PUBLIC_SEO_V1_PROVENANCE.md); valid delivered historical reports use the explicitly limited [read-only compatibility contract](reports/2026-12-07-historical-deep-reading-readonly.md).
 
 ## Free Basic Interpretation
 
@@ -101,7 +86,7 @@ Public V1 free output includes:
 - a structural explanation of change;
 - a reflection / non-deterministic / non-professional-advice boundary.
 
-Free interpretation explains the cast itself and never calls AI. The former free personalized interpreter, its public API, feature flags, Turnstile dependency, and Upstash rate limit have been retired. No unauthenticated public AI interpretation endpoint remains. Paid Deep Reading is a separate server-gated product: it requires the frozen question, sufficient user context, a passing risk check, an account entitlement, an immutable encrypted snapshot, and the cited knowledge bundle before generation can start. Production availability remains deployment-controlled and requires live account and provider acceptance.
+Free interpretation explains the cast itself and never calls AI. The former free personalized interpreter and its public API, feature flags and associated rate limiter have been retired. Auth has its own separately scoped anti-abuse controls. No unauthenticated public AI interpretation endpoint remains. Paid Deep Reading is a separate server-gated product: it requires the valid frozen question (including any context in that question), risk clearance, a saved owned cast, available entitlement, enabled capability, an encrypted input snapshot and the cited knowledge bundle before generation can start. No separate background questionnaire is active. Production availability remains deployment-controlled and requires live account and provider acceptance.
 
 ## Interpretation catalog authorship and ownership boundaries
 

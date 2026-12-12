@@ -12,8 +12,10 @@ describe("final engineering closeout source contracts", () => {
     const chinese = source("./app/(localized)/zh/privacy/page.tsx");
     expect(english).not.toMatch(/<h2[^>]*>Advertising<\/h2>/u);
     expect(chinese).not.toMatch(/<h2[^>]*>广告<\/h2>/u);
-    expect(english).toContain("Last updated: October 27, 2026");
-    expect(chinese).toContain("最后更新：2026 年 10 月 27 日");
+    expect(english).toContain('updated="Last updated: December 12, 2026"');
+    expect(english).not.toContain("Last updated: October 27, 2026");
+    expect(chinese).toContain('updated="最后更新：2026 年 12 月 12 日"');
+    expect(chinese).not.toContain("最后更新：2026 年 10 月 27 日");
     expect(english).not.toContain("Last updated: September 27, 2026");
     expect(chinese).not.toContain("最后更新：2026 年 9 月 27 日");
   });
