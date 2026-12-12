@@ -487,7 +487,7 @@ export async function finalizeDeepReadingStep(input: {
         : null;
       const schemaVersion = "deep-reading-v3";
       const promptVersion = "deep-reading-v3";
-      const provider = "vercel-ai-gateway";
+      const provider = input.generationResult.provider ?? "vercel-ai-gateway";
       const integrity = calculateDeepReadingResultIntegrity({
         castingId: input.castingId,
         jobId: input.jobId,

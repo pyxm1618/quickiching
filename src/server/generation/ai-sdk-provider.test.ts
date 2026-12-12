@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildDeepReadingPrompt,
+  buildDeepSeekThinkingParams,
   assertAiSdkAdapterConfigured,
+  createAiSdkDeepReadingProvider,
+  createAiSdkOutputReviewer,
   resolveModelRouting,
+  resolveProviderIdentity,
 } from "./ai-sdk-provider";
 import type { ProviderInput } from "./types";
 
@@ -115,5 +119,197 @@ describe("paid Deep Reading AI adapter", () => {
       mode: "openai-compatible",
       effectiveModel: "deepseek-reasoner",
     });
+    expect(resolveModelRouting("deepseek-flash", "https://api.deepseek.com/v1")).toEqual({
+      mode: "openai-compatible",
+      effectiveModel: "deepseek-flash",
+    });
+    expect(resolveModelRouting("deepseek/deepseek-flash", "https://api.deepseek.com/v1")).toEqual({
+      mode: "openai-compatible",
+      effectiveModel: "deepseek-flash",
+    });
+    expect(resolveModelRouting("deepseek-v4-pro", "https://api.deepseek.com/v1")).toEqual({
+      mode: "openai-compatible",
+      effectiveModel: "deepseek-v4-pro",
+    });
+    expect(resolveProviderIdentity("https://api.deepseek.com/v1")).toBe("deepseek");
+    expect(resolveProviderIdentity("https://api.openai.com/v1")).toBe("openai");
+    expect(resolveProviderIdentity("https://ai-gateway.vercel.sh/v3/ai")).toBe("vercel-ai-gateway");
+  });
+
+  it("validates optional reasoning effort env vars and maps DeepSeek thinking parameters across all four tiers", () => {
+    const baseConfigured = {
+      AI_ADAPTER_MODE: "ai-sdk",
+      AI_GATEWAY_API_KEY: "test-key",
+      AI_GATEWAY_BASE_URL: "https://api.deepseek.com/v1",
+      AI_SDK_GATEWAY_BASE_URL: "https://api.deepseek.com/v1",
+      AI_MODEL_DEEP_READING: "deepseek-flash",
+      AI_MODEL_OUTPUT_REVIEW: "deepseek-flash",
+      AI_MAX_OUTPUT_TOKENS: "16000",
+      AI_MAX_REVIEW_OUTPUT_TOKENS: "8000",
+    };
+
+    for (const effort of ["none", "low", "high", "max"] as const) {
+      expect(() => assertAiSdkAdapterConfigured({
+        ...baseConfigured,
+        AI_REASONING_EFFORT_DEEP_READING: effort,
+        AI_REASONING_EFFORT_OUTPUT_REVIEW: effort,
+      })).not.toThrow();
+    }
+    expect(() => assertAiSdkAdapterConfigured({
+      ...baseConfigured,
+      AI_REASONING_EFFORT_DEEP_READING: "medium",
+    })).toThrow("AI_ADAPTER_CONFIGURATION_UNAVAILABLE");
+    expect(() => assertAiSdkAdapterConfigured({
+      ...baseConfigured,
+      AI_REASONING_EFFORT_OUTPUT_REVIEW: "ultra",
+    })).toThrow("AI_ADAPTER_CONFIGURATION_UNAVAILABLE");
+
+    expect(buildDeepSeekThinkingParams("none")).toEqual({
+      thinking: { type: "disabled" },
+      reasoning_effort: "none",
+    });
+    expect(buildDeepSeekThinkingParams("low")).toEqual({
+      thinking: { type: "enabled" },
+      reasoning_effort: "low",
+    });
+    expect(buildDeepSeekThinkingParams("high")).toEqual({
+      thinking: { type: "enabled" },
+      reasoning_effort: "high",
+    });
+    expect(buildDeepSeekThinkingParams("max")).toEqual({
+      thinking: { type: "enabled" },
+      reasoning_effort: "max",
+    });
+  });
+
+  it("sends deepseek-flash, thinking, reasoning_effort, json_object, and separates visible vs reasoning tokens", async () => {
+    const capturedRequests: Array<Record<string, any>> = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      capturedRequests.push(body);
+      const isReview = capturedRequests.length === 2;
+      const content = isReview
+        ? JSON.stringify({
+            status: "pass",
+            reasonCodes: [],
+            schemaValid: true,
+            safetyPass: true,
+            factConsistencyPass: true,
+            questionRelevancePass: true,
+            noInventedUserFacts: true,
+            evidenceGroundingPass: true,
+            interpretiveCoherencePass: true,
+            actionabilityPass: true,
+            uncertaintyPass: true,
+            languageConsistencyPass: true,
+          })
+        : JSON.stringify({
+            schemaVersion: "deep-reading-v3",
+            readingVariant: "still_hexagram",
+            directAnswer: "Proceed calmly by confirming written role scope and team priorities before making any irreversible commitment this season.",
+            whyThisReading: "Hexagram 11 without changing lines reflects steady alignment, encouraging measured verification rather than rushed disruption.",
+            whatMattersMost: ["Verify concrete responsibilities before committing to the new role."],
+            whatToDoNext: ["Ask the hiring manager for written initial milestones and review cadence."],
+            uncertaintyAndBoundaries: "This cast offers a reflective frame rather than proof of future outcomes; verify actual terms directly before deciding.",
+            interpretiveBasisReferences: [{ evidenceId: "primary.judgment" }],
+            disclaimer: "Use this reading as reflective guidance rather than professional advice.",
+          });
+
+      return new Response(JSON.stringify({
+        id: isReview ? "ds-rev-1" : "ds-gen-1",
+        object: "chat.completion",
+        created: 1765500000,
+        model: "deepseek-flash",
+        choices: [{
+          index: 0,
+          finish_reason: "stop",
+          message: {
+            role: "assistant",
+            reasoning_content: "Internal reasoning trace",
+            content,
+          },
+        }],
+        usage: {
+          prompt_tokens: 1200,
+          completion_tokens: 650,
+          total_tokens: 1850,
+          prompt_cache_hit_tokens: 800,
+          prompt_cache_miss_tokens: 400,
+          prompt_tokens_details: { cached_tokens: 800 },
+          completion_tokens_details: { reasoning_tokens: 420 },
+        },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+
+    try {
+      const env = {
+        AI_ADAPTER_MODE: "ai-sdk",
+        AI_GATEWAY_API_KEY: "test-deepseek-key",
+        AI_GATEWAY_BASE_URL: "https://api.deepseek.com/v1",
+        AI_SDK_GATEWAY_BASE_URL: "https://api.deepseek.com/v1",
+        AI_MODEL_DEEP_READING: "deepseek-flash",
+        AI_MODEL_OUTPUT_REVIEW: "deepseek-flash",
+        AI_REASONING_EFFORT_DEEP_READING: "low",
+        AI_REASONING_EFFORT_OUTPUT_REVIEW: "high",
+        AI_MAX_OUTPUT_TOKENS: "16000",
+        AI_MAX_REVIEW_OUTPUT_TOKENS: "8000",
+      };
+      const provider = await createAiSdkDeepReadingProvider(env);
+      expect(provider.provider).toBe("deepseek");
+
+      const genResult = await provider.generateReading({
+        ...input,
+        deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      }, new AbortController().signal);
+
+      expect(genResult.provider).toBe("deepseek");
+      expect(genResult.model).toBe("deepseek-flash");
+      expect(genResult.requestId).toBe("ds-gen-1");
+      expect(genResult.tokenUsage).toEqual({
+        input: 1200,
+        output: 650,
+        total: 1850,
+        visibleOutput: 230,
+        reasoning: 420,
+        cachedInput: 800,
+      });
+      expect(genResult.costMetadata).toEqual({
+        provider: "deepseek",
+        requestedModel: "deepseek-flash",
+        actualModel: "deepseek-flash",
+        reasoningEffort: "low",
+        thinkingType: "enabled",
+      });
+
+      const reviewer = await createAiSdkOutputReviewer(env);
+      const decision = await reviewer.review({
+        kind: "deep_reading",
+        question: input.question,
+        facts: input.facts,
+        locale: "en",
+        knowledge: input.knowledge,
+        output: genResult.output,
+        deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      }, new AbortController().signal);
+      expect(decision.status).toBe("pass");
+
+      expect(capturedRequests).toHaveLength(2);
+      expect(capturedRequests[0]).toMatchObject({
+        model: "deepseek-flash",
+        max_tokens: 16000,
+        thinking: { type: "enabled" },
+        reasoning_effort: "low",
+        response_format: { type: "json_object" },
+      });
+      expect(capturedRequests[1]).toMatchObject({
+        model: "deepseek-flash",
+        max_tokens: 8000,
+        thinking: { type: "enabled" },
+        reasoning_effort: "high",
+        response_format: { type: "json_object" },
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
