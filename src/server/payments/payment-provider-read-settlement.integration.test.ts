@@ -112,7 +112,8 @@ describe("authoritative one-time payment provider-read settlement", () => {
   it("rotates timed-out and not_found candidates across PostgreSQL sweeps without starving later orders or refund reconciliation (P1-A2-01, G-01)", async () => {
     const repo = new PostgresPaymentRecoveryRepository(sql);
 
-    // Seed 2 orders with controlled old updated_at so orderA sits strictly ahead of orderB:
+    // Seed 2 orders in an isolated 2020 timestamp window (strictly older than any rows left
+    // by earlier serial PostgreSQL test files) so orderA sits strictly ahead of orderB:
     // - orderA: times out on sweep 1 (exhausting payment slice), returns not_found on sweep 2,
     //           then finally settles on sweep 3 (delayed legal settlement after checkout_expires_at cleared).
     // - orderB: legitimate succeeded payment waiting behind orderA.
@@ -120,17 +121,21 @@ describe("authoritative one-time payment provider-read settlement", () => {
     const orderB = await checkoutFixture();
     await sql`
       update payment_orders
-      set created_at = '2020-01-01T00:00:00.000Z', updated_at = '2020-01-01T00:00:00.000Z'
+      set created_at = '2020-01-01T00:00:00.000Z',
+          checkout_expires_at = '2020-01-01T00:05:00.000Z',
+          updated_at = '2020-01-01T00:00:00.000Z'
       where id = ${orderA.orderId}
     `;
     await sql`
       update payment_orders
-      set created_at = '2020-01-01T00:01:00.000Z', updated_at = '2020-01-01T00:01:00.000Z'
+      set created_at = '2020-01-01T00:01:00.000Z',
+          checkout_expires_at = '2020-01-01T00:06:00.000Z',
+          updated_at = '2020-01-01T00:01:00.000Z'
       where id = ${orderB.orderId}
     `;
 
     let orderACalls = 0;
-    let fakeNowMs = Date.now() + 60_000;
+    let fakeNowMs = Date.UTC(2020, 0, 1, 0, 10, 0);
     const provider = {
       getPayment: vi.fn(async (input: { merchantOrderReference: string; signal?: AbortSignal }) => {
         if (input.merchantOrderReference === orderA.orderId) {
