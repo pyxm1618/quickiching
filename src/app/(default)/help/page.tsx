@@ -46,7 +46,7 @@ export default function HelpPage() {
             </h2>
             <section id="casting-methods" className={styles.helpQuestion}>
               <h3>Are the four readings really free?</h3>
-              <p>Yes. Three Coin, Yarrow Stalk, Mei Hua Yi Shu number-and-moment casting, and Manual Cast each end with the primary hexagram, changing lines, relating hexagram when present, and a general static interpretation. No sign-in or payment is required.</p>
+              <p>Yes. Three-Coin, Yarrow Stalk, Mei Hua Yi Shu number-and-time casting, and Manual Cast each end with the primary hexagram, changing lines, relating hexagram when present, and a general static interpretation. No sign-in or payment is required.</p>
             </section>
             <div className={styles.helpQuestion}>
               <p>For reading concepts, see <Link href="/guides/changing-lines">Changing Lines</Link> and <Link href="/guides/primary-relating-hexagrams">Primary &amp; Relating Hexagrams</Link>.</p>
@@ -65,7 +65,7 @@ export default function HelpPage() {
             </h2>
             <section className={styles.helpQuestion}>
               <h3>Where is my reading saved?</h3>
-              <p>The current reading or an in-progress ritual may use browser <code>sessionStorage</code> so it can recover after a refresh. Signed-in Three-Coin readings that complete the formal account save flow appear in My Readings. There is no separate browser-only reading history product.</p>
+              <p>The current reading or an in-progress ritual may use browser <code>sessionStorage</code> so it can recover after a refresh. Signed-in readings from any of the four methods that complete the formal account save flow appear in My Readings. There is no separate browser-only reading history product.</p>
             </section>
           </section>
           <section className={styles.helpGroup}>
@@ -78,7 +78,7 @@ export default function HelpPage() {
             </h2>
             <section className={styles.helpQuestion}>
               <h3>Can I get a reading for my specific situation?</h3>
-              <p>The complete free reading explains the cast itself and never calls AI. Deep Reading is offered only when Pricing shows it is available, and supports Three-Coin, Yarrow Stalk, and Mei Hua Yi Shu casts. It requires sign-in, a clear core question set before the first toss, enough situation context, and one credit. It connects that frozen question and your context with the exact cast, its actual changing lines and relating hexagram when present, and cited Quick I Ching source material. If you skipped the question, that cast remains free-only; start a new cast to use Deep Reading. High-risk medical, legal, investment, or urgent safety requests are blocked before generation. A delivered report is saved with the account reading and remains available through My Readings.</p>
+              <p>The complete free reading explains the cast itself and never calls AI. Three-Coin, Yarrow Stalk, Mei Hua Yi Shu, and Manual Cast all use the same Deep Reading flow. It is offered only when Pricing shows it is available and the required commercial capabilities are enabled. It requires sign-in, a clear locked core question with enough situation context, a complete verified cast saved to your own account, and one available credit. Enter the question before the first toss (Three-Coin), the first change (Yarrow Stalk), Confirm &amp; Cast (Mei Hua Yi Shu), or submission of the completed hexagram in either input mode (Manual Cast). It is frozen at that step and cannot be changed for the same cast. Deep Reading connects that question and its context with the exact cast, its actual changing lines and relating hexagram when present, and cited Quick I Ching source material. A completed cast without a locked question remains free-only; start a new cast with a question to use Deep Reading. Questions that need clarification do not start generation. High-risk medical, legal, investment, or urgent safety requests are blocked before generation. A delivered report is saved with the account reading and remains available through My Readings.</p>
             </section>
             <section className={styles.helpQuestion}>
               <h3>How do credit packs and refunds work?</h3>

@@ -27,7 +27,7 @@ export default function ChineseHelpPage() {
           <section className={styles.helpGroup}>
             <PaperArtwork kind="legal" />
             <h2><span className={styles.helpIcon} aria-hidden="true"><Layers3 /></span><span>理解你的解读</span></h2>
-            <section className={styles.helpQuestion}><h3>四种起卦都免费吗？</h3><p>是。三枚铜钱、蓍草、梅花易数物数起卦和手动起卦，都可以得到本卦、动爻、存在时的之卦以及通用基础解读，不要求登录或付款。</p></section>
+            <section className={styles.helpQuestion}><h3>四种起卦都免费吗？</h3><p>是。三枚铜钱、蓍草、梅花易数数字与时辰起卦和手动起卦，都可以得到本卦、动爻、存在时的之卦以及通用基础解读，不要求登录或付款。</p></section>
             <div className={styles.helpQuestion}><p>起卦概念可以继续查看 <Link href="/zh/guides/changing-lines">动爻说明</Link> 和 <Link href="/zh/guides/primary-relating-hexagrams">本卦与之卦</Link>。</p></div>
           </section>
         </div>
@@ -36,12 +36,12 @@ export default function ChineseHelpPage() {
           <section className={styles.helpGroup}>
             <PaperArtwork kind="legal" />
             <h2><span className={styles.helpIcon} aria-hidden="true"><UserRound /></span><span>账户与记录</span></h2>
-            <section className={styles.helpQuestion}><h3>我的解读保存在哪里？</h3><p>当前起卦或尚未完成的步骤可以使用浏览器会话存储（<code>sessionStorage</code>），用于刷新后的临时恢复。登录后的三枚铜钱起卦完成正式账户保存后，可在“我的解读”中查看。系统不再提供独立的浏览器本地历史产品。</p></section>
+            <section className={styles.helpQuestion}><h3>我的解读保存在哪里？</h3><p>当前起卦或尚未完成的步骤可以使用浏览器会话存储（<code>sessionStorage</code>），用于刷新后的临时恢复。登录后，四种方法的起卦完成正式账户保存流程后，都可在“我的解读”中查看。系统不再提供独立的浏览器本地历史产品。</p></section>
           </section>
           <section className={styles.helpGroup}>
             <PaperArtwork kind="legal" />
             <h2><span className={styles.helpIcon} aria-hidden="true"><BookOpen /></span><span>深度解读</span></h2>
-            <section className={styles.helpQuestion}><h3>能否获得针对我具体处境的解读？</h3><p>免费的完整解读说明卦象本身，绝不调用 AI。定价页显示可购买时，登录用户可以申请三枚铜钱起卦的深度解读：结合第一掷前锁定的问题、你补充的现实背景、本次确切卦象与实际动爻、存在时的变卦（之卦），以及 Quick I Ching 提供的易经材料。背景不足或请求触及医疗、法律、投资、紧急安全等高风险边界时，不会开始生成。成功交付的报告保存在账户历史中。如果起卦前跳过了问题，本次只能查看免费结果；需要带着问题重新起卦。</p></section>
+            <section className={styles.helpQuestion}><h3>能否获得针对我具体处境的解读？</h3><p>免费的完整解读说明卦象本身，绝不调用 AI。三枚铜钱、蓍草、梅花易数和手动起卦都使用同一深度解读流程，只有定价页显示可用且所需商业能力已开放时才能申请。你需要登录，锁定一个清晰且包含足够现实背景的核心问题，将完整且通过校验的卦象保存到自己的账户，并持有一次可用解读次数。请在三枚铜钱的第一掷、蓍草的第一变、梅花易数的“确认并起卦”，或手动起卦提交完整卦象之前填写问题；手动起卦的两种输入方式均适用。问题从这一步起与本次起卦绑定，不能再更换。深度解读会结合这个问题及其背景、本次确切卦象与实际动爻、存在时的之卦，以及 Quick I Ching 提供的易经材料。已完成的起卦如果没有锁定问题，就只能查看免费结果；如需深度解读，请带着问题重新起卦。问题需要进一步说明时不会开始生成；医疗、法律、投资、紧急安全等高风险请求会在生成前被阻断。成功交付的报告会随账户记录保存，可在“我的解读”中继续查看。</p></section>
             <section className={styles.helpQuestion}><h3>次数包与退款怎么处理？</h3><p>购买需要登录；价格、有效期和适用退款条款会在付款前展示。符合条件的深度解读开始时会预留一次，成功交付后才正式扣除；预留后的生成或复核失败会释放次数。生成开始前被风险规则阻断的请求不会创建付费解读任务。</p></section>
           </section>
         </div>
