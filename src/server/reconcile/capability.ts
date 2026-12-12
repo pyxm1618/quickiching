@@ -1,11 +1,11 @@
-import { resolveCommercialCapabilities } from "@/server/capabilities";
+import { isProductionCapabilityRuntime, resolveCommercialCapabilities } from "@/server/capabilities";
 
 export function isReconcileCapabilityEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
   try {
     return resolveCommercialCapabilities(env, {
-      production: env.NODE_ENV === "production",
+      production: isProductionCapabilityRuntime(env),
     }).capabilities.reconcile.enabled;
   } catch {
     return false;

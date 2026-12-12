@@ -52,18 +52,16 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   const requestedOrderId = url.searchParams.get("orderId")?.trim() ?? null;
-  try {
-    const user = await getCurrentUser({ allowUnavailable: true });
-    if (requestedOrderId !== null) {
+  if (requestedOrderId !== null) {
+    try {
+      const user = await getCurrentUser({ allowUnavailable: false });
       if (!user) {
         return Response.json(
           { user: null, orderStatus: null },
           { headers: NO_STORE_HEADERS },
         );
       }
-      const orderInfo = await lookupOwnedOrderStatus(user, requestedOrderId).catch(() => ({
-        orderStatus: null,
-      }));
+      const orderInfo = await lookupOwnedOrderStatus(user, requestedOrderId);
       return Response.json(
         {
           user: { id: user.id, email: user.email },
@@ -71,7 +69,16 @@ export async function GET(request: Request): Promise<Response> {
         },
         { headers: NO_STORE_HEADERS },
       );
+    } catch {
+      return Response.json(
+        { error: "ORDER_LOOKUP_UNAVAILABLE" },
+        { status: 503, headers: NO_STORE_HEADERS },
+      );
     }
+  }
+
+  try {
+    const user = await getCurrentUser({ allowUnavailable: true });
     return Response.json(
       { user: user ? { id: user.id, email: user.email } : null },
       { headers: NO_STORE_HEADERS },

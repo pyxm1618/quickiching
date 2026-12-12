@@ -146,4 +146,14 @@ describe("orderStatus lookup via orderId query param", () => {
     });
     expect(mocks.sql).not.toHaveBeenCalled();
   });
+
+  it("returns 503 ORDER_LOOKUP_UNAVAILABLE instead of orderStatus null when authoritative lookup fails", async () => {
+    mocks.getCurrentUser.mockResolvedValue({ id: "owner", email: "owner@example.com" });
+    mocks.sql.mockRejectedValue(new Error("DB_CONNECTION_LOST"));
+
+    const response = await GET(new Request(`https://www.quickiching.com/api/user/me?orderId=${validOrderId}`));
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    await expect(response.json()).resolves.toEqual({ error: "ORDER_LOOKUP_UNAVAILABLE" });
+  });
 });

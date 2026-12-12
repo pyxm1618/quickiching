@@ -496,6 +496,15 @@ function createBlockedStatus(
   };
 }
 
+export function isProductionCapabilityRuntime(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if (env.APP_ENV === "production" || env.VERCEL_ENV === "production") return true;
+  if (env.NODE_ENV !== "production") return false;
+  if (env.AUTH_BROWSER_FIXTURE === "1") return false;
+  return true;
+}
+
 export function resolveCommercialCapabilities(
   env: RuntimeEnv = process.env,
   options: ResolveCommercialCapabilitiesOptions = {},

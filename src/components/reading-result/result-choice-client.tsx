@@ -217,11 +217,11 @@ export function ResultChoiceView({
         >
           {!hasLockedQuestion && (!continuation || continuation.state === "auth-required") ? (
             <>
-              <Link href={freeHref} className={styles.deepAction} data-result-choice-free>
-                <strong>{zh ? "免费解卦" : "Free Reading"}</strong>
+              <Link href={restartHref} prefetch={false} className={styles.deepAction} data-result-choice-deep data-result-choice-restart>
+                <strong>{zh ? "深度解读（需先输入问题）" : "Deep Reading (Question Required)"}</strong>
               </Link>
-              <Link href={restartHref} prefetch={false} className={styles.freeAction} data-result-choice-restart>
-                {zh ? "带着问题重新起卦" : "Start a New Reading with a Question"}
+              <Link href={freeHref} className={styles.freeAction} data-result-choice-free>
+                {zh ? "免费解卦" : "Free Reading"}
               </Link>
               <p className={styles.continuationStatus} role="status" data-result-choice-deep-needs-question="true">
                 {zh

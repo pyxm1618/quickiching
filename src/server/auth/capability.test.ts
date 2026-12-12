@@ -7,7 +7,7 @@ const baseAuthEnv = {
   COMMERCIAL_V2_AUTH_ENABLED: "true",
   AUTH_ADAPTER_MODE: "better-auth",
   DATABASE_ADAPTER_MODE: "postgres",
-  DATABASE_URL: "postgresql://user:pass@db.example.com/quickiching",
+  DATABASE_URL: "postgresql://quickiching@db.example.com/quickiching",
   QUESTION_FINGERPRINT_KEYS: "v1:fingerprint-key-material-1",
   QUESTION_ENCRYPTION_KEYS: "v1:encryption-key-material-2",
   RESULT_INTEGRITY_KEYS: "v1:integrity-key-material-3",
@@ -36,6 +36,26 @@ describe("capability production gating and fail-closed parsing", () => {
       NEXT_PUBLIC_APP_URL: "https://www.quickiching.com",
     });
     expect(prodValid?.enabled).toBe(true);
+
+    // Local CI fixture servers running `next start` with AUTH_BROWSER_FIXTURE=1 use http://127.0.0.1,
+    // while explicit production deployment env (APP_ENV/VERCEL_ENV=production) still fails closed.
+    expect(isAuthCapabilityEnabled({
+      ...baseAuthEnv,
+      NODE_ENV: "production",
+      AUTH_BROWSER_FIXTURE: "1",
+    })).toBe(true);
+    expect(isAuthCapabilityEnabled({
+      ...baseAuthEnv,
+      NODE_ENV: "production",
+      APP_ENV: "production",
+      AUTH_BROWSER_FIXTURE: "1",
+    })).toBe(false);
+    expect(isAuthCapabilityEnabled({
+      ...baseAuthEnv,
+      NODE_ENV: "production",
+      VERCEL_ENV: "production",
+      AUTH_BROWSER_FIXTURE: "1",
+    })).toBe(false);
   });
 
   it("enforces production HTTPS invariants for paid deep reading capability", () => {

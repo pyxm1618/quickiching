@@ -1,4 +1,5 @@
 import {
+  isProductionCapabilityRuntime,
   resolveCommercialCapabilities,
   type CommercialCapabilityStatus,
 } from "@/server/capabilities";
@@ -8,7 +9,7 @@ export function authCapabilityStatus(
 ): CommercialCapabilityStatus | null {
   try {
     return resolveCommercialCapabilities(env, {
-      production: env.NODE_ENV === "production",
+      production: isProductionCapabilityRuntime(env),
     }).capabilities.auth;
   } catch {
     // Middleware and the auth route must fail closed if a capability flag is

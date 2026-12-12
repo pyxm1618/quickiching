@@ -86,6 +86,7 @@ export function resolveCheckoutReturnPhase(input: {
 }
 
 type OrderLookupResponse = {
+  user?: unknown;
   orderStatus?: unknown;
   availableCredits?: unknown;
 };
@@ -137,7 +138,12 @@ export function CheckoutReturnRecovery({
       })
       .then((payload) => {
         if (cancelled) return;
-        const nextStatus = typeof payload?.orderStatus === "string" ? payload.orderStatus : null;
+        const unauthenticatedLookup = payload?.user === null && typeof payload?.orderStatus !== "string";
+        const nextStatus = unauthenticatedLookup
+          ? undefined
+          : typeof payload?.orderStatus === "string"
+            ? payload.orderStatus
+            : null;
         if (typeof payload?.availableCredits === "number" && Number.isSafeInteger(payload.availableCredits) && payload.availableCredits >= 0) {
           setServerCredits(payload.availableCredits);
         }
