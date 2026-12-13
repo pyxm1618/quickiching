@@ -145,6 +145,13 @@ async function verifyHttpBoundaries() {
     if (requiredText) assert(html.includes(requiredText), `${path}: required page text is missing from initial HTML`);
   }
 
+  // The six casting entry pages are product surfaces, not long-form guide pages.
+  for (const path of ["/", "/zh", "/methods/mei-hua-yi-shu", "/zh/methods/mei-hua-yi-shu", "/methods/manual-cast", "/zh/methods/manual-cast"]) {
+    const html = await (await expectStatus(path, 200)).text();
+    assert.doesNotMatch(html, /\bdata-published-casting-guide\s*=|\b(?:id|href)=["']#?casting-guide["']/i,
+      `${path}: retired casting guide and jump must not be present in server HTML`);
+  }
+
   const zhHomeHtml = await (await expectStatus("/zh", 200)).text();
   assert(zhHomeHtml.includes("data-three-coin-ritual"), "Chinese home must expose the localized single-stage Three-Coin experience");
   assert(!zhHomeHtml.includes('"@type":"FAQPage"'), "Chinese home must not retain FAQ structured data after the visible FAQ was removed");

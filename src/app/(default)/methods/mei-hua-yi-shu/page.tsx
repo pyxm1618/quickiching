@@ -1,5 +1,4 @@
 import { sharedOpenGraphImageMetadata } from "@/lib/shared-open-graph-image";
-import { PublishedCastingGuide } from "@/components/public-reading/published-casting-guide";
 import type { Metadata } from "next";
 import { MeiHuaNumberFlow } from "@/components/public-reading/mei-hua-number-flow";
 import { alternateLanguages, canonicalUrl } from "@/i18n/helpers";
@@ -14,10 +13,5 @@ export const metadata: Metadata = {
 };
 
 export default function MeiHuaPage() {
-  return (
-    <>
-      <MeiHuaNumberFlow />
-      <PublishedCastingGuide method="mei-hua" />
-    </>
-  );
+  return <MeiHuaNumberFlow />;
 }
