@@ -4,7 +4,7 @@ import { resolveChromeExecutable } from "./browser-runtime.mjs";
 
 const BASE = process.env.PUBLIC_V1_TEST_BASE_URL || "http://127.0.0.1:3000";
 const CONSENT_KEY = "quickiching:analytics-consent:v1";
-const CASTING_GUIDE = '[data-published-casting-guide="three-coin"]';
+const RETIRED_CASTING_GUIDE = '[data-published-casting-guide], #casting-guide, a[href="#casting-guide"]';
 const CASES = [
   { locale: "en", path: "/", width: 320, height: 740 },
   { locale: "en", path: "/", width: 360, height: 740 },
@@ -307,8 +307,8 @@ async function verifyCase(browser, testCase) {
     await settleStageMotion(page);
     await assertLandingClear(page, label);
     await assertHeadingRendered(page, label, testCase.locale, "home");
-    assert(await page.$eval(CASTING_GUIDE, (guide) => guide.getBoundingClientRect().height > 0),
-      `${label}: the public casting guide must be visible at landing`);
+    assert.equal(await page.$$eval(RETIRED_CASTING_GUIDE, (nodes) => nodes.length), 0,
+      `${label}: the retired casting guide and jump must not exist at landing`);
     await assertScrolledTargetsClear(page, label);
 
     // The discovery panel lives on the landing surface only; starting a reading
@@ -347,8 +347,8 @@ async function verifyCase(browser, testCase) {
     await settleStageMotion(page);
 
     await assertHeadingRendered(page, `${label} confirm`, testCase.locale, "confirm");
-    assert.equal(await page.$eval(CASTING_GUIDE, (guide) => guide.getBoundingClientRect().height), 0,
-      `${label}: the public casting guide must take up no space while confirming`);
+    assert.equal(await page.$$eval(RETIRED_CASTING_GUIDE, (nodes) => nodes.length), 0,
+      `${label}: the retired casting guide and jump must not exist while confirming`);
     await assertScrolledTargetsClear(page, `${label} confirm`, TARGETS.filter(({ selector }) => selector !== ".ritual-home-skip"));
     log(`${label} real click, scroll nav and panel PASS`);
   } finally {
