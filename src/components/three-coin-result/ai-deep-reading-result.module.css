@@ -159,6 +159,33 @@
   line-height: 1.5;
 }
 
+.coreAnswerExpanded {
+  min-height: 0;
+  margin-top: 18px;
+  padding: 58px clamp(32px, 5vw, 72px) 44px;
+  border: 2px solid #d8a33d;
+  border-radius: 28px;
+  background-image:
+    radial-gradient(circle at 22% 22%, rgba(255, 255, 255, 0.86), transparent 22rem),
+    linear-gradient(100deg, #fff8e8 0%, #fffdf3 52%, #fff8e8 100%);
+  background-size: auto;
+  box-shadow: inset 0 0 0 3px rgba(255, 229, 162, 0.78), 0 7px 18px rgba(0, 19, 34, 0.14);
+}
+
+.coreAnswerExpanded .ribbon {
+  top: -18px;
+}
+
+.coreAnswerExpanded .coreCopy {
+  width: min(980px, 100%);
+}
+
+.coreAnswerExpanded .coreDetail {
+  max-width: 940px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
 .sectionStack {
   display: grid;
   gap: 15px;
@@ -549,6 +576,12 @@
   clip-path: inset(50%) !important;
 }
 
+@media (min-width: 801px) and (max-width: 1100px) {
+  .coreAnswer:not(.coreAnswerExpanded) {
+    padding: clamp(152px, 15.5vw, 170px) 13% clamp(122px, 12.5vw, 138px);
+  }
+}
+
 @media (max-width: 1100px) {
   .heroCopy {
     margin-left: 12%;
@@ -556,10 +589,6 @@
 
   .content {
     width: min(1020px, calc(100% - 28px));
-  }
-
-  .coreAnswer {
-    padding: clamp(152px, 15.5vw, 170px) 13% clamp(122px, 12.5vw, 138px);
   }
 
   .sectionIntro {

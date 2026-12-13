@@ -9,6 +9,7 @@ import {
   resolveModelRouting,
   resolveProviderIdentity,
 } from "./ai-sdk-provider";
+import { buildDeepReadingKnowledgeBundle } from "./deep-reading-knowledge";
 import type { ProviderInput } from "./types";
 
 const input: ProviderInput = {
@@ -314,92 +315,55 @@ describe("paid Deep Reading AI adapter", () => {
     }
   });
 
-  it("includes explicit primary/relating Great Image text and enforces full-bundle I Ching factual consistency in reviewer prompt", () => {
-    const xiaoGuoKnowledge: NonNullable<ProviderInput["knowledge"]> = {
-      version: "quickiching-knowledge-v1",
-      primary: {
-        number: 62,
-        name: "Small Exceeding",
-        chineseName: "小过",
-        judgment: "小过：亨。利贞。可小事，不可大事。飞鸟遗之音，不宜上宜下，大吉。",
-        image: "山上有雷，小过；君子以行过乎恭，丧过乎哀，用过乎俭。",
-        interpretation: {
-          coreTheme: "Small exceeding",
-          coreMeaning: "Modest extra attention is justified.",
-          strength: "precision",
-          challenge: "overreach",
-          orientation: "keep scale manageable",
-          structureInterpretation: "Mountain below provides a firm low base while Thunder above creates movement.",
-          transitionTheme: "small departures",
-          stabilityTheme: "accuracy",
-        },
-      },
-      changingLines: [{
-        position: 3,
-        lineValue: 9,
-        classicalText: "弗过防之，从或戕之，凶。",
-        theme: "Extra caution",
-        meaning: "Targeted protection",
-        changeDynamic: "Change",
-        caution: "Do not generalize",
-        reflection: "Reflection",
-        synthesisPhrase: "Apply targeted protection.",
-      }],
-      relating: {
-        number: 2,
-        name: "The Receptive",
-        chineseName: "坤",
-        judgment: "坤：元亨。",
-        image: "地势坤，君子以厚德载物。",
-        coreMeaning: "Receptive support.",
-        orientation: "Receive and support.",
-      },
-      structuralChange: "1 changing line (3) transforms 62 into 2.",
-      evidence: [
-        { id: "primary.judgment", source: "king_wen_judgment", hexagramNumber: 62, content: "小过：亨。利贞。可小事，不可大事。" },
-        { id: "primary.image", source: "king_wen_image", hexagramNumber: 62, content: "山上有雷，小过；君子以行过乎恭，丧过乎哀，用过乎俭。" },
-        { id: "primary.structure", source: "interpretation_structure", hexagramNumber: 62, content: "Mountain below provides a firm low base while Thunder above creates movement." },
-      ],
+  it("includes explicit primary/relating Great Image text and enforces full-bundle I Ching factual consistency in reviewer prompt", async () => {
+    const xiaoGuoFacts: ProviderInput["facts"] = {
+      method: "three_coin",
+      algorithmVersion: "three-coin-v1",
+      classicMappingVersion: "king-wen-v1",
+      lineValuesBottomUp: [8, 8, 9, 9, 8, 8],
+      primaryHexagramNumber: 62,
+      movingLinePositions: [3, 4],
+      relatingHexagramNumber: 2,
+      readingVariant: "multiple_moving",
     };
+    const xiaoGuoKnowledge = await buildDeepReadingKnowledgeBundle(xiaoGuoFacts);
+    expect(xiaoGuoKnowledge.changingLines.map((line) => line.position)).toEqual([3, 4]);
+    expect(xiaoGuoKnowledge.changingLines[0]?.classicalText).toContain("弗过防之");
+    expect(xiaoGuoKnowledge.changingLines[1]?.classicalText).toContain("弗过遇之");
 
     const genPrompt = buildDeepReadingPrompt({
       ...input,
       locale: "zh-Hans",
-      facts: {
-        ...input.facts,
-        lineValuesBottomUp: [8, 8, 9, 8, 8, 8],
-        primaryHexagramNumber: 62,
-        movingLinePositions: [3],
-        relatingHexagramNumber: 2,
-        readingVariant: "standard",
-      },
+      facts: xiaoGuoFacts,
       knowledge: xiaoGuoKnowledge,
     });
     const parsedGenUser = JSON.parse(genPrompt.user);
+    expect(parsedGenUser.deterministicCastFacts.lineValuesBottomUp).toEqual([8, 8, 9, 9, 8, 8]);
+    expect(parsedGenUser.deterministicCastFacts.movingLinePositions).toEqual([3, 4]);
+    expect(parsedGenUser.deterministicCastFacts.readingVariant).toBe("multiple_moving");
     expect(parsedGenUser.authoritativeKnowledgeBundle.primary.image).toBe("山上有雷，小过；君子以行过乎恭，丧过乎哀，用过乎俭。");
     expect(parsedGenUser.authoritativeKnowledgeBundle.relating.image).toBe("地势坤，君子以厚德载物。");
+    expect(parsedGenUser.authoritativeKnowledgeBundle.changingLines.map((line: { position: number }) => line.position)).toEqual([3, 4]);
     expect(genPrompt.system).toContain("never invert upper and lower trigrams");
 
     const revPrompt = buildOutputReviewPrompt({
       question: "我现在应该继续留在目前的公司，还是主动寻找新的职业机会？",
-      facts: {
-        ...input.facts,
-        lineValuesBottomUp: [8, 8, 9, 8, 8, 8],
-        primaryHexagramNumber: 62,
-        movingLinePositions: [3],
-        relatingHexagramNumber: 2,
-        readingVariant: "standard",
-      },
+      facts: xiaoGuoFacts,
       locale: "zh-Hans",
       knowledge: xiaoGuoKnowledge,
       output: {
-        whyThisReading: "本卦小过，结构为山下有雷。",
+        whyThisReading: "本卦小过，结构为山下有雷：第三爻“弗过防之”与第四爻“弗过遇之”提示稳健应对。",
         interpretiveBasisReferences: [{ evidenceId: "primary.judgment" }],
       },
     });
     const parsedRevUser = JSON.parse(revPrompt.user);
+    expect(parsedRevUser.verifiedCastFacts.lineValuesBottomUp).toEqual([8, 8, 9, 9, 8, 8]);
+    expect(parsedRevUser.verifiedCastFacts.movingLinePositions).toEqual([3, 4]);
+    expect(parsedRevUser.verifiedCastFacts.readingVariant).toBe("multiple_moving");
     expect(parsedRevUser.authoritativeKnowledgeBundle.primary.image).toBe("山上有雷，小过；君子以行过乎恭，丧过乎哀，用过乎俭。");
     expect(parsedRevUser.authoritativeKnowledgeBundle.relating.image).toBe("地势坤，君子以厚德载物。");
+    expect(parsedRevUser.authoritativeKnowledgeBundle.evidence.some((e: { id: string }) => e.id === "primary.line.3.classical")).toBe(true);
+    expect(parsedRevUser.authoritativeKnowledgeBundle.evidence.some((e: { id: string }) => e.id === "primary.line.4.classical")).toBe(true);
     expect(revPrompt.system).toContain("STEP 2 — MANDATORY I CHING FACTUAL CONSISTENCY GATE");
     expect(revPrompt.system).toContain("not only items listed in interpretiveBasisReferences");
     expect(revPrompt.system).toContain("including un-cited items in authoritativeKnowledgeBundle.evidence");
