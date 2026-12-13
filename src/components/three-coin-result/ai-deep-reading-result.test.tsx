@@ -178,7 +178,7 @@ describe("AiDeepReadingResult presentation", () => {
     expect(htmlZh).not.toContain("解读边界与待观察条件");
   });
 
-  it("uses min-height on desktop questionPanel and coreAnswer and runtime WebP backgrounds in CSS", () => {
+  it("uses adaptive scroll sizing without truncation on desktop and unified gold-bordered card on mobile in CSS", () => {
     const css = readFileSync(new URL("./ai-deep-reading-result.module.css", import.meta.url), "utf8");
     expect(css).toContain('url("/ai-deep-reading/runtime/hero-background.webp")');
     expect(css).toContain('url("/ai-deep-reading/runtime/question-panel.webp")');
@@ -186,6 +186,8 @@ describe("AiDeepReadingResult presentation", () => {
     expect(css).toContain('url("/ai-deep-reading/runtime/footer-night-background.webp")');
     expect(css).not.toContain(".png");
     expect(css).toMatch(/\.questionPanel\s*\{[^}]*min-height:\s*clamp\(170px/s);
-    expect(css).toMatch(/\.coreAnswer\s*\{[^}]*min-height:\s*clamp\(270px/s);
+    expect(css).toMatch(/\.coreAnswer\s*\{[^}]*min-height:\s*clamp\(360px[^}]*background-size:\s*100%\s+100%/s);
+    expect(css).not.toMatch(/\.core(?:Answer|Copy|Lead|Detail)\s*\{[^}]*(?:-webkit-line-clamp|overflow:\s*hidden|text-overflow:\s*ellipsis)/s);
+    expect(css).toMatch(/@media\s*\(max-width:\s*800px\)\s*\{[\s\S]*\.coreAnswer\s*\{[^}]*min-height:\s*0;[^}]*border:\s*2px solid #d8a33d;[^}]*border-radius:\s*24px;/s);
   });
 });

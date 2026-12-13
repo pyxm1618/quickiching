@@ -120,10 +120,11 @@
 }
 
 .coreAnswer {
-  min-height: clamp(270px, 24vw, 350px);
+  min-height: clamp(360px, 31vw, 455px);
   margin-top: 5px;
-  padding: 60px 14% 48px;
+  padding: clamp(146px, 11.2vw, 166px) 15% clamp(114px, 9vw, 134px);
   background-image: url("/ai-deep-reading/runtime/core-answer-scroll.webp");
+  background-size: 100% 100%;
 }
 
 .coreAnswer .ribbon {
@@ -133,7 +134,7 @@
 }
 
 .coreCopy {
-  width: min(820px, 72%);
+  width: min(880px, 100%);
   margin: 0 auto;
 }
 
@@ -141,21 +142,21 @@
   margin: 0;
   color: #8b1718;
   font-family: var(--font-display);
-  font-size: clamp(2rem, 2.75vw, 3rem);
+  font-size: clamp(1.42rem, 1.9vw, 2.02rem);
   font-style: italic;
   font-weight: 760;
-  line-height: 1.12;
-  letter-spacing: -0.03em;
+  line-height: 1.24;
+  letter-spacing: -0.025em;
   text-wrap: balance;
 }
 
 .coreDetail {
-  max-width: 780px;
-  margin: 16px auto 0;
+  max-width: 860px;
+  margin: 12px auto 0;
   color: #211915;
   font-family: var(--font-display);
-  font-size: clamp(1rem, 1.25vw, 1.16rem);
-  line-height: 1.52;
+  font-size: clamp(0.96rem, 1.08vw, 1.06rem);
+  line-height: 1.5;
 }
 
 .sectionStack {
@@ -557,6 +558,9 @@
     width: min(1020px, calc(100% - 28px));
   }
 
+  .coreAnswer {
+    padding: clamp(152px, 15.5vw, 170px) 13% clamp(122px, 12.5vw, 138px);
+  }
 
   .sectionIntro {
     padding-left: 23%;
@@ -623,14 +627,21 @@
 
   .coreAnswer {
     height: auto;
-    min-height: 365px;
-    margin-top: 5px;
-    padding: 67px 30px 48px;
+    min-height: 0;
+    margin-top: 14px;
+    padding: 48px 24px 30px;
+    border: 2px solid #d8a33d;
+    border-radius: 24px;
+    background-image:
+      radial-gradient(circle at 22% 22%, rgba(255, 255, 255, 0.86), transparent 22rem),
+      linear-gradient(100deg, #fff8e8 0%, #fffdf3 52%, #fff8e8 100%);
+    background-size: auto;
     background-position: center;
+    box-shadow: inset 0 0 0 3px rgba(255, 229, 162, 0.78), 0 7px 18px rgba(0, 19, 34, 0.14);
   }
 
   .coreAnswer .ribbon {
-    top: -8px;
+    top: -16px;
     min-width: 210px;
     font-size: 1.08rem;
   }
@@ -640,12 +651,13 @@
   }
 
   .coreLead {
-    font-size: clamp(1.55rem, 6.1vw, 2.15rem);
+    font-size: clamp(1.3rem, 5.2vw, 1.72rem);
+    line-height: 1.26;
   }
 
   .coreDetail {
-    font-size: 0.97rem;
-    line-height: 1.46;
+    font-size: 0.96rem;
+    line-height: 1.5;
   }
 
   .sectionStack {
@@ -768,9 +780,8 @@
   }
 
   .coreAnswer {
-    min-height: 382px;
-    padding-left: 22px;
-    padding-right: 22px;
+    padding-left: 20px;
+    padding-right: 20px;
   }
 
   .sectionIntro {
