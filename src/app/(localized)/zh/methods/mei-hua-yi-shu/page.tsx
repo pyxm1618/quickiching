@@ -1,5 +1,4 @@
 import { sharedOpenGraphImageMetadata } from "@/lib/shared-open-graph-image";
-import { PublishedCastingGuide } from "@/components/public-reading/published-casting-guide";
 import type { Metadata } from "next";
 import { MeiHuaNumberFlow } from "@/components/public-reading/mei-hua-number-flow";
 import { alternateLanguages, canonicalUrl } from "@/i18n/helpers";
@@ -21,7 +20,6 @@ export default function ChineseMeiHuaPage() {
   return (
     <>
       <MeiHuaNumberFlow locale="zh-Hans" />
-      <PublishedCastingGuide method="mei-hua" locale="zh-Hans" />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({
         "@context": "https://schema.org",
         "@type": "Article",
