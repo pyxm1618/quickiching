@@ -68,6 +68,7 @@ export type ProviderInput = {
   locale?: "en" | "zh-Hans";
   knowledge?: DeepReadingKnowledgeBundle;
   deadlineAt?: string;
+  correctionFeedback?: string;
 };
 
 export type ProviderGenerationResult = {
@@ -84,7 +85,7 @@ export type ProviderGenerationResult = {
     reasoning?: number;
     cachedInput?: number;
   };
-  costMetadata?: Record<string, string | number | boolean | null>;
+  costMetadata?: Record<string, unknown>;
 };
 
 export interface PreviewProvider {
@@ -106,6 +107,16 @@ export type OutputReviewInput = {
   deadlineAt?: string;
 };
 
+export type OutputReviewTelemetry = {
+  provider: string;
+  requestedModel: string;
+  actualModel: string;
+  reasoningEffort: string | null;
+  thinkingType: string | null;
+  requestId?: string;
+  tokenUsage?: ProviderGenerationResult["tokenUsage"];
+};
+
 export type OutputReviewDecision = {
   status: "pass" | "fail";
   reasonCodes: string[];
@@ -119,6 +130,7 @@ export type OutputReviewDecision = {
   actionabilityPass?: boolean;
   uncertaintyPass?: boolean;
   languageConsistencyPass?: boolean;
+  telemetry?: OutputReviewTelemetry;
 };
 
 export function reviewDecisionPassed(decision: OutputReviewDecision): boolean {

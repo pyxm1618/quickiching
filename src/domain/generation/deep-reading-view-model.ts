@@ -2,6 +2,10 @@ import {
   readingReportSchema as activeReadingReportSchema,
 } from "./deep-reading-contract";
 import {
+  buildCanonicalCastFacts,
+  type CanonicalCastFacts,
+} from "./iching-fact-guard";
+import {
   storedDeepReadingContextSnapshotSchema,
   historicalDeepReadingReportSchema,
   isHistoricalDeepReadingSnapshot,
@@ -28,6 +32,7 @@ export type AiDeepReadingViewModel = {
   sourceSchemaVersion?: "deep-reading-v2" | "deep-reading-v3";
   evidenceIds?: string[];
   evidenceReferences?: AiDeepReadingEvidenceRef[];
+  canonicalCastFacts?: CanonicalCastFacts;
 };
 
 export type DeepReadingPresentationContext = {
@@ -254,6 +259,12 @@ export function normalizeDeepReadingViewModel(
   const parsedSnapshot = storedDeepReadingContextSnapshotSchema.safeParse(snapshot);
   if (snapshot != null && !parsedSnapshot.success) return null;
   const contextSnapshot = parsedSnapshot.success ? parsedSnapshot.data : null;
+  const canonicalCastFacts = contextSnapshot
+    ? buildCanonicalCastFacts(
+        contextSnapshot.facts as Parameters<typeof buildCanonicalCastFacts>[0],
+        contextSnapshot.knowledge,
+      )
+    : undefined;
 
   const active = activeReadingReportSchema.safeParse(report);
   if (active.success && contextSnapshot && isHistoricalDeepReadingSnapshot(contextSnapshot)
@@ -269,6 +280,7 @@ export function normalizeDeepReadingViewModel(
       disclaimer: active.data.disclaimer,
       evidenceIds: evidenceReferences.map(({ evidenceId }) => evidenceId),
       evidenceReferences,
+      ...(canonicalCastFacts ? { canonicalCastFacts } : {}),
     };
   }
   if (active.success && contextSnapshot?.schemaVersion !== HISTORICAL_THREE_COIN_SNAPSHOT_VERSION) {
@@ -287,6 +299,7 @@ export function normalizeDeepReadingViewModel(
       disclaimer: active.data.disclaimer,
       evidenceIds: evidenceReferences.map(({ evidenceId }) => evidenceId),
       evidenceReferences,
+      ...(canonicalCastFacts ? { canonicalCastFacts } : {}),
     };
   }
 
@@ -309,6 +322,7 @@ export function normalizeDeepReadingViewModel(
       disclaimer: historical.data.disclaimer,
       evidenceIds: evidenceReferences.map(({ evidenceId }) => evidenceId),
       evidenceReferences,
+      ...(canonicalCastFacts ? { canonicalCastFacts } : {}),
     };
   }
 

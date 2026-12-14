@@ -305,19 +305,72 @@ export function AiDeepReadingResult({
             </ol>
           </SectionCard>
 
-          {evidenceItems.length > 0 ? (
+          {(evidenceItems.length > 0 || model.canonicalCastFacts) ? (
             <section className={styles.basisPanel} data-ai-deep-section="interpretive-basis" data-deep-reading-evidence>
               <div className={styles.basisHeader}>
                 <h2 className={styles.basisTitle}>{t.basisTitle}</h2>
                 <p className={styles.basisSubtitle}>{t.basisSub}</p>
               </div>
-              <ul className={styles.basisList}>
-                {evidenceItems.map((item) => (
-                  <li key={item.evidenceId} className={styles.basisTag} data-evidence-id={item.evidenceId}>
-                    {locale === "zh-Hans" ? item.labelZh : item.labelEn}
-                  </li>
-                ))}
-              </ul>
+              {model.canonicalCastFacts ? (
+                <dl className={styles.canonicalFactsList} data-canonical-cast-facts>
+                  <div className={styles.canonicalFactRow}>
+                    <dt>{locale === "zh-Hans" ? "本卦" : "Primary"}</dt>
+                    <dd>
+                      {locale === "zh-Hans"
+                        ? `第 ${model.canonicalCastFacts.primary.number} 卦 · ${model.canonicalCastFacts.primary.chineseName}（${model.canonicalCastFacts.primary.compoundNameZh} · 上${model.canonicalCastFacts.primary.upperTrigram.zh}${model.canonicalCastFacts.primary.upperTrigram.natureZh}下${model.canonicalCastFacts.primary.lowerTrigram.zh}${model.canonicalCastFacts.primary.lowerTrigram.natureZh}）`
+                        : `Hexagram ${model.canonicalCastFacts.primary.number} · ${model.canonicalCastFacts.primary.englishName} (Upper ${model.canonicalCastFacts.primary.upperTrigram.en} / ${model.canonicalCastFacts.primary.upperTrigram.natureEn}, Lower ${model.canonicalCastFacts.primary.lowerTrigram.en} / ${model.canonicalCastFacts.primary.lowerTrigram.natureEn})`}
+                    </dd>
+                  </div>
+                  <div className={styles.canonicalFactRow}>
+                    <dt>{locale === "zh-Hans" ? "大象" : "Great Image"}</dt>
+                    <dd>
+                      {locale === "zh-Hans"
+                        ? model.canonicalCastFacts.primary.imageZh
+                        : model.canonicalCastFacts.primary.imageEn}
+                    </dd>
+                  </div>
+                  <div className={styles.canonicalFactRow}>
+                    <dt>{locale === "zh-Hans" ? "动爻" : "Changing Lines"}</dt>
+                    <dd>
+                      {model.canonicalCastFacts.changingLines.length === 0
+                        ? (locale === "zh-Hans" ? "无动爻（静卦）" : "No changing lines (unchanging cast)")
+                        : model.canonicalCastFacts.changingLines.map((line) => (
+                            <span key={line.position} className={styles.canonicalLineItem}>
+                              {locale === "zh-Hans"
+                                ? `第 ${line.position} 爻 · ${line.lineLabelZh}：${line.classicalTextZh}`
+                                : `${line.lineLabelEn}: ${line.classicalTextEn}`}
+                            </span>
+                          ))}
+                      {model.canonicalCastFacts.useLine ? (
+                        <span className={styles.canonicalLineItem}>
+                          {locale === "zh-Hans"
+                            ? `${model.canonicalCastFacts.useLine.labelZh}：${model.canonicalCastFacts.useLine.textZh}`
+                            : `${model.canonicalCastFacts.useLine.labelEn}: ${model.canonicalCastFacts.useLine.textEn}`}
+                        </span>
+                      ) : null}
+                    </dd>
+                  </div>
+                  {model.canonicalCastFacts.relating ? (
+                    <div className={styles.canonicalFactRow}>
+                      <dt>{locale === "zh-Hans" ? "之卦" : "Relating"}</dt>
+                      <dd>
+                        {locale === "zh-Hans"
+                          ? `第 ${model.canonicalCastFacts.relating.number} 卦 · ${model.canonicalCastFacts.relating.chineseName}（${model.canonicalCastFacts.relating.compoundNameZh} · 上${model.canonicalCastFacts.relating.upperTrigram.zh}${model.canonicalCastFacts.relating.upperTrigram.natureZh}下${model.canonicalCastFacts.relating.lowerTrigram.zh}${model.canonicalCastFacts.relating.lowerTrigram.natureZh}）`
+                          : `Hexagram ${model.canonicalCastFacts.relating.number} · ${model.canonicalCastFacts.relating.englishName} (Upper ${model.canonicalCastFacts.relating.upperTrigram.en} / ${model.canonicalCastFacts.relating.upperTrigram.natureEn}, Lower ${model.canonicalCastFacts.relating.lowerTrigram.en} / ${model.canonicalCastFacts.relating.lowerTrigram.natureEn})`}
+                      </dd>
+                    </div>
+                  ) : null}
+                </dl>
+              ) : null}
+              {evidenceItems.length > 0 ? (
+                <ul className={styles.basisList}>
+                  {evidenceItems.map((item) => (
+                    <li key={item.evidenceId} className={styles.basisTag} data-evidence-id={item.evidenceId}>
+                      {locale === "zh-Hans" ? item.labelZh : item.labelEn}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </section>
           ) : null}
         </div>

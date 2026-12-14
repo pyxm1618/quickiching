@@ -505,6 +505,44 @@ describe("commercial capability matrix", () => {
     }).capabilities.paidDeepReading;
     expect(publicHttp.enabled).toBe(false);
     expect(publicHttp.invalidDependencies).toContain("AI_GATEWAY_BASE_URL");
+
+    // Optional isolated review provider: valid paired HTTPS with distinct key passes
+    const hybridValid = resolveCommercialCapabilities({
+      ...completeValidEnvironment,
+      AI_SDK_GATEWAY_BASE_URL: "https://api.openai.com/v1",
+      AI_GATEWAY_API_KEY: "openai-production-key",
+      AI_OUTPUT_REVIEW_BASE_URL: "https://api.deepseek.com/v1",
+      AI_OUTPUT_REVIEW_API_KEY: "deepseek-review-key",
+    }, {
+      production: true,
+      definitions: definitionsWithImplementations("auth", "reconcile", "paidDeepReading"),
+    }).capabilities.paidDeepReading;
+    expect(hybridValid.enabled).toBe(true);
+
+    // Half-configured review URL without key fails closed
+    const halfReview = resolveCommercialCapabilities({
+      ...completeValidEnvironment,
+      AI_OUTPUT_REVIEW_BASE_URL: "https://api.deepseek.com/v1",
+    }, {
+      production: true,
+      definitions: definitionsWithImplementations("auth", "reconcile", "paidDeepReading"),
+    }).capabilities.paidDeepReading;
+    expect(halfReview.enabled).toBe(false);
+    expect(halfReview.invalidDependencies).toContain("AI_OUTPUT_REVIEW_API_KEY");
+
+    // Reusing the same key across different provider hosts fails closed
+    const reusedKey = resolveCommercialCapabilities({
+      ...completeValidEnvironment,
+      AI_SDK_GATEWAY_BASE_URL: "https://api.openai.com/v1",
+      AI_GATEWAY_API_KEY: "shared-key-leak",
+      AI_OUTPUT_REVIEW_BASE_URL: "https://api.deepseek.com/v1",
+      AI_OUTPUT_REVIEW_API_KEY: "shared-key-leak",
+    }, {
+      production: true,
+      definitions: definitionsWithImplementations("auth", "reconcile", "paidDeepReading"),
+    }).capabilities.paidDeepReading;
+    expect(reusedKey.enabled).toBe(false);
+    expect(reusedKey.invalidDependencies).toContain("AI_OUTPUT_REVIEW_API_KEY");
   });
 
   it("rejects malformed capability flags instead of enabling them", () => {
