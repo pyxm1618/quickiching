@@ -22,6 +22,19 @@ import { GildedTitle } from "@/components/typography/gilded-title";
 
 type Locale = "en" | "zh-Hans";
 
+const CORE_SCROLL_MAX_WEIGHTED_CHARS = 850;
+const CJK_SCRIPT_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+export function shouldUseExpandedCoreAnswerLayout(coreLead: string, coreDetail: string): boolean {
+  const combined = `${coreLead.trim()} ${coreDetail.trim()}`.trim();
+  let weighted = 0;
+  for (const ch of combined) {
+    weighted += CJK_SCRIPT_CHAR_RE.test(ch) ? 2 : 1;
+    if (weighted > CORE_SCROLL_MAX_WEIGHTED_CHARS) return true;
+  }
+  return false;
+}
+
 function formatAskedDate(value: string | undefined, locale: Locale): string {
   if (!value) return "";
   const date = new Date(value);
@@ -202,10 +215,16 @@ export function AiDeepReadingResult({
       ? formatEvidenceReferences(model.evidenceIds.map((evidenceId) => ({ evidenceId })))
       : [];
 
+  const expandedCoreAnswer = shouldUseExpandedCoreAnswerLayout(model.coreLead, model.coreDetail);
+
   return (
     <DeepReadingFrame question={question} createdAt={createdAt} locale={locale}>
       <div data-ai-deep-reading-report data-view-model-schema={model.schemaVersion}>
-        <section className={styles.coreAnswer} data-ai-deep-section="core-answer">
+        <section
+          className={expandedCoreAnswer ? `${styles.coreAnswer} ${styles.coreAnswerExpanded}` : styles.coreAnswer}
+          data-ai-deep-section="core-answer"
+          data-core-answer-layout={expandedCoreAnswer ? "expanded" : "scroll"}
+        >
           <div className={styles.ribbon}>{t.core}</div>
           <div className={styles.coreCopy}>
             <p className={styles.coreLead}>{model.coreLead}</p>

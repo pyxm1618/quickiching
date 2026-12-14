@@ -17,7 +17,7 @@ vi.mock("next/image", () => ({
   ),
 }));
 
-import { AiDeepReadingResult } from "./ai-deep-reading-result";
+import { AiDeepReadingResult, shouldUseExpandedCoreAnswerLayout } from "./ai-deep-reading-result";
 import { normalizeDeepReadingViewModel } from "@/domain/generation/deep-reading-view-model";
 
 describe("AiDeepReadingResult presentation", () => {
@@ -178,7 +178,7 @@ describe("AiDeepReadingResult presentation", () => {
     expect(htmlZh).not.toContain("解读边界与待观察条件");
   });
 
-  it("uses min-height on desktop questionPanel and coreAnswer and runtime WebP backgrounds in CSS", () => {
+  it("uses adaptive scroll sizing without truncation on desktop and unified gold-bordered card on mobile in CSS", () => {
     const css = readFileSync(new URL("./ai-deep-reading-result.module.css", import.meta.url), "utf8");
     expect(css).toContain('url("/ai-deep-reading/runtime/hero-background.webp")');
     expect(css).toContain('url("/ai-deep-reading/runtime/question-panel.webp")');
@@ -186,6 +186,79 @@ describe("AiDeepReadingResult presentation", () => {
     expect(css).toContain('url("/ai-deep-reading/runtime/footer-night-background.webp")');
     expect(css).not.toContain(".png");
     expect(css).toMatch(/\.questionPanel\s*\{[^}]*min-height:\s*clamp\(170px/s);
-    expect(css).toMatch(/\.coreAnswer\s*\{[^}]*min-height:\s*clamp\(270px/s);
+    expect(css).toMatch(/\.coreAnswer\s*\{[^}]*min-height:\s*clamp\(360px[^}]*background-size:\s*100%\s+100%/s);
+    expect(css).toMatch(/\.coreAnswerExpanded\s*\{[^}]*min-height:\s*0;[^}]*border:\s*2px solid #d8a33d;/s);
+    expect(css).not.toMatch(/\.core(?:Answer|AnswerExpanded|Copy|Lead|Detail)\s*\{[^}]*(?:-webkit-line-clamp|overflow:\s*hidden|text-overflow:\s*ellipsis)/s);
+    expect(css).toMatch(/@media\s*\(max-width:\s*800px\)\s*\{[\s\S]*\.coreAnswer\s*\{[^}]*min-height:\s*0;[^}]*border:\s*2px solid #d8a33d;[^}]*border-radius:\s*24px;/s);
+  });
+
+  it("keeps scroll layout for normal readings and switches to expanded parchment layout near the 2400-char directAnswer limit without truncating text", () => {
+    expect(shouldUseExpandedCoreAnswerLayout(
+      "卦象并不替你判定“必须留”或“必须走”，而是给出一个比例原则。",
+      "先在现职内做具体而小的调整，同时以低强度方式接触外部机会。",
+    )).toBe(false);
+    expect(shouldUseExpandedCoreAnswerLayout(
+      "Prioritize stabilizing the existing business as the foundation.",
+      "Make current provision reliable and visible before expanding resources.",
+    )).toBe(false);
+
+    const longZh = Array.from({ length: 42 }, (_, idx) =>
+      `第${idx + 1}条判断要点：卦象提示当前阶段宜守中稳进，先以低成本、可逆的方式核实核心前提，再依据两到四周内的真实反馈逐步调整。`,
+    ).join("").slice(0, 2380);
+    const longEn = Array.from({ length: 18 }, (_, idx) =>
+      `Point ${idx + 1}: Prioritize stabilizing core operations before committing irreversible resources, while testing bounded new initiatives against explicit milestones. `,
+    ).join("").trim().slice(0, 2380);
+    expect(longZh.length).toBe(2380);
+    expect(longEn.length).toBe(2380);
+    expect(shouldUseExpandedCoreAnswerLayout(longZh.slice(0, 48), longZh.slice(48))).toBe(true);
+    expect(shouldUseExpandedCoreAnswerLayout(longEn.slice(0, 95), longEn.slice(95))).toBe(true);
+
+    const zhModel = normalizeDeepReadingViewModel({
+      schemaVersion: "deep-reading-v3",
+      readingVariant: "multiple_moving",
+      directAnswer: longZh,
+      whyThisReading: "本卦与多条动爻共同提示当前阶段宜循序推进、以现实证据验证核心前提，避免在信息不足时贸然作出不可逆的整体切换。",
+      whatMattersMost: ["先核实最核心且最易验证的前提条件，明确哪些部分能够承受短期波动。"],
+      whatToDoNext: ["列出三项可观察指标并在两到四周后复盘，依据记录调整下一步节奏。"],
+      uncertaintyAndBoundaries: "卦象仅提供结构性的思考框架，无法核实你当前的真实合同、财务缓冲、外部市场条件或团队承载力，也不构成确定性预测。",
+      interpretiveBasisReferences: [{ evidenceId: "primary.judgment" }],
+      disclaimer: "本解读仅用于结合卦象的个人思考与参考，不构成确定性预测或医疗、法律、财务等专业建议。",
+    });
+    expect(zhModel).not.toBeNull();
+    const htmlZh = renderToStaticMarkup(
+      <AiDeepReadingResult
+        model={zhModel!}
+        question="测试超长中文回答"
+        createdAt="2026-12-13T00:00:00.000Z"
+        locale="zh-Hans"
+        freeHref="/zh/readings/result?session=cast-long-zh"
+      />,
+    );
+    expect(htmlZh).toContain('data-core-answer-layout="expanded"');
+    expect(htmlZh).toContain(longZh.slice(-24));
+
+    const enModel = normalizeDeepReadingViewModel({
+      schemaVersion: "deep-reading-v3",
+      readingVariant: "multiple_moving",
+      directAnswer: longEn,
+      whyThisReading: "The primary hexagram and active moving lines favor reinforcing operational reliability first while keeping any new initiative bounded by explicit milestones.",
+      whatMattersMost: ["Make recurring core delivery work visible and shared before expanding scope."],
+      whatToDoNext: ["Define a fixed budget and review cadence for the new-product pilot with clear stop criteria."],
+      uncertaintyAndBoundaries: "This cast frames structural tradeoffs and cannot verify your actual runway, margins, market demand, or team capacity; verify operating data directly.",
+      interpretiveBasisReferences: [{ evidenceId: "primary.judgment" }],
+      disclaimer: "This reflection is for guidance only, not a prediction or a substitute for professional advice.",
+    });
+    expect(enModel).not.toBeNull();
+    const htmlEn = renderToStaticMarkup(
+      <AiDeepReadingResult
+        model={enModel!}
+        question="Test near-limit English answer"
+        createdAt="2026-12-13T00:00:00.000Z"
+        locale="en"
+        freeHref="/readings/result?session=cast-long-en"
+      />,
+    );
+    expect(htmlEn).toContain('data-core-answer-layout="expanded"');
+    expect(htmlEn).toContain(longEn.slice(-24));
   });
 });
