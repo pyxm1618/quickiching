@@ -401,4 +401,104 @@ describe("deep-reading workflow steps reliability and audit persistence", () => 
     expect(jobUpdateCalls[0]?.values).toContain("req-gateway-123");
     expect(jobUpdateCalls[0]?.values).toContain(JSON.stringify({ input: 1200, output: 450, total: 1650 }));
   });
+
+  it("resolves controlled [[fact:...]] references and allows at most one bounded factual-correction retry within the same lease", async () => {
+    const { buildDeepReadingKnowledgeBundle } = await import("@/server/generation/deep-reading-knowledge");
+    const xiaoGuoFacts = {
+      method: "three_coin" as const,
+      algorithmVersion: "three-coin-v1",
+      classicMappingVersion: "king-wen-v1",
+      lineValuesBottomUp: [8, 8, 9, 9, 8, 8] as [8, 8, 9, 9, 8, 8],
+      primaryHexagramNumber: 62,
+      movingLinePositions: [3, 4],
+      relatingHexagramNumber: 2,
+      readingVariant: "multiple_moving" as const,
+    };
+    const xiaoGuoKnowledge = await buildDeepReadingKnowledgeBundle(xiaoGuoFacts);
+    const baseXiaoGuoReport = {
+      schemaVersion: "deep-reading-v3" as const,
+      readingVariant: "multiple_moving" as const,
+      directAnswer: "此刻宜小不宜大，先在现职做低成本可验证的小调整，同时以可撤回的方式了解外部机会，再根据事实决定去留。",
+      whyThisReading: "本卦小过，结构为山下有雷，动爻落在第三、四爻，提醒先防隐患再观察坤卦的承接与显形。",
+      whatMattersMost: ["分辨具体隐患与泛化不安，保持刚好够用的分寸。"],
+      whatToDoNext: ["列出三项可核实的现职问题并在两到四周内观察实际回应。"],
+      uncertaintyAndBoundaries: "卦象仅作为结构性思考参考，无法核实你当前公司的真实经营状况、外部机会与个人财务缓冲条件，不构成确定性预测。",
+      interpretiveBasisReferences: [{ evidenceId: "primary.judgment" }, { evidenceId: "primary.line.3.classical" }],
+      disclaimer: "本解读仅用于结合卦象的个人思考与参考，不构成确定性预测或专业建议。",
+    };
+
+    // Case A: 1st attempt fails deterministic fact guard ("山下有雷"), 2nd attempt uses [[fact:...]] and succeeds
+    mocks.sql.mockResolvedValue([{ active: true }]);
+    mocks.providerGenerate.mockReset();
+    mocks.providerGenerate
+      .mockResolvedValueOnce({
+        output: baseXiaoGuoReport,
+        deterministicFacts: xiaoGuoFacts,
+        provider: "openai",
+        model: "gpt-6.2-sol",
+        requestId: "req-try-1",
+        tokenUsage: { input: 2000, output: 1000, total: 3000, reasoning: 600, visibleOutput: 400 },
+        costMetadata: { provider: "openai", requestedModel: "gpt-6.2-sol", actualModel: "gpt-6.2-sol", reasoningEffort: "medium", thinkingType: null },
+      })
+      .mockResolvedValueOnce({
+        output: {
+          ...baseXiaoGuoReport,
+          whyThisReading: "本卦为[[fact:primary.full_name]]（[[fact:primary.trigrams]]），大象云“[[fact:primary.image]]”，动爻落在[[fact:primary.line.3.label]]与[[fact:primary.line.4.label]]，之卦为[[fact:relating.name]]。",
+        },
+        deterministicFacts: xiaoGuoFacts,
+        provider: "openai",
+        model: "gpt-6.2-sol",
+        requestId: "req-try-2",
+        tokenUsage: { input: 2200, output: 900, total: 3100, reasoning: 500, visibleOutput: 400 },
+        costMetadata: { provider: "openai", requestedModel: "gpt-6.2-sol", actualModel: "gpt-6.2-sol", reasoningEffort: "medium", thinkingType: null },
+      });
+
+    const recovered = await generateDeepReadingStep({
+      providerInput: {
+        castingId,
+        question: "我现在应该继续留在目前的公司，还是主动寻找新的职业机会？",
+        facts: xiaoGuoFacts,
+        locale: "zh-Hans",
+        knowledge: xiaoGuoKnowledge,
+      },
+      jobId,
+      leaseToken: "lease-1",
+    });
+
+    expect(mocks.providerGenerate).toHaveBeenCalledTimes(2);
+    expect(mocks.providerGenerate.mock.calls[1]?.[0]?.correctionFeedback).toContain("GREAT_IMAGE_MISMATCH");
+    expect((recovered.output as { whyThisReading: string }).whyThisReading).toContain("山上有雷，小过");
+    expect((recovered.output as { whyThisReading: string }).whyThisReading).toContain("上震（雷）下艮（山）");
+    expect((recovered.output as { whyThisReading: string }).whyThisReading).not.toContain("[[fact:");
+    expect(recovered.tokenUsage).toEqual({
+      input: 4200,
+      output: 1900,
+      total: 6100,
+      reasoning: 1100,
+      visibleOutput: 800,
+    });
+    expect(recovered.costMetadata).toMatchObject({
+      deterministicFactRetryCount: 1,
+      resolvedFactRefCount: 6,
+    });
+
+    // Case B: both attempts fail deterministic fact check -> FatalError after max 2 attempts (no 3rd call)
+    mocks.providerGenerate.mockReset();
+    mocks.providerGenerate
+      .mockResolvedValueOnce({ output: baseXiaoGuoReport, deterministicFacts: xiaoGuoFacts })
+      .mockResolvedValueOnce({ output: baseXiaoGuoReport, deterministicFacts: xiaoGuoFacts });
+
+    await expect(generateDeepReadingStep({
+      providerInput: {
+        castingId,
+        question: "我现在应该继续留在目前的公司，还是主动寻找新的职业机会？",
+        facts: xiaoGuoFacts,
+        locale: "zh-Hans",
+        knowledge: xiaoGuoKnowledge,
+      },
+      jobId,
+      leaseToken: "lease-1",
+    })).rejects.toSatisfy((err: unknown) => err instanceof FatalError && err.message === "DEEP_READING_FACT_CHECK_FAILED");
+    expect(mocks.providerGenerate).toHaveBeenCalledTimes(2);
+  });
 });

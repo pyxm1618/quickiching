@@ -402,6 +402,47 @@ function urlOrigin(valueToParse: string | undefined): string | null {
   }
 }
 
+function appendOptionalReviewProviderInvariantFailures(
+  env: RuntimeEnv,
+  inspection: RequirementInspection,
+  production: boolean,
+): void {
+  const reviewUrl = value(env, "AI_OUTPUT_REVIEW_BASE_URL");
+  const reviewKey = value(env, "AI_OUTPUT_REVIEW_API_KEY");
+  const hasUrl = env.AI_OUTPUT_REVIEW_BASE_URL !== undefined;
+  const hasKey = env.AI_OUTPUT_REVIEW_API_KEY !== undefined;
+  if (!hasUrl && !hasKey) return;
+
+  if (!reviewUrl) {
+    if (!inspection.invalidDependencies.includes("AI_OUTPUT_REVIEW_BASE_URL")) {
+      inspection.invalidDependencies.push("AI_OUTPUT_REVIEW_BASE_URL");
+    }
+  } else {
+    const validUrl = production ? isHttpsUrl(reviewUrl) : isHttpUrl(reviewUrl);
+    if (!validUrl && !inspection.invalidDependencies.includes("AI_OUTPUT_REVIEW_BASE_URL")) {
+      inspection.invalidDependencies.push("AI_OUTPUT_REVIEW_BASE_URL");
+    }
+  }
+
+  if (!reviewKey) {
+    if (!inspection.invalidDependencies.includes("AI_OUTPUT_REVIEW_API_KEY")) {
+      inspection.invalidDependencies.push("AI_OUTPUT_REVIEW_API_KEY");
+    }
+  }
+
+  const primaryUrl = value(env, "AI_SDK_GATEWAY_BASE_URL");
+  const primaryKey = value(env, "AI_GATEWAY_API_KEY");
+  if (reviewUrl && reviewKey && primaryUrl && primaryKey) {
+    const reviewHost = (() => { try { return new URL(reviewUrl).hostname.toLowerCase(); } catch { return null; } })();
+    const primaryHost = (() => { try { return new URL(primaryUrl).hostname.toLowerCase(); } catch { return null; } })();
+    if (reviewHost && primaryHost && reviewHost !== primaryHost && reviewKey === primaryKey) {
+      if (!inspection.invalidDependencies.includes("AI_OUTPUT_REVIEW_API_KEY")) {
+        inspection.invalidDependencies.push("AI_OUTPUT_REVIEW_API_KEY");
+      }
+    }
+  }
+}
+
 function appendProductionAuthInvariantFailures(
   env: RuntimeEnv,
   inspection: RequirementInspection,
@@ -547,6 +588,9 @@ export function resolveCommercialCapabilities(
       }
       if (capability === "checkout") {
         appendWaffoMappingInvariantFailures(env, inspection);
+      }
+      if (capability === "paidDeepReading") {
+        appendOptionalReviewProviderInvariantFailures(env, inspection, options.production === true);
       }
     }
     preliminary[capability] = {

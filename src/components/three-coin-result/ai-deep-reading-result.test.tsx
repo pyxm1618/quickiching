@@ -261,4 +261,60 @@ describe("AiDeepReadingResult presentation", () => {
     expect(htmlEn).toContain('data-core-answer-layout="expanded"');
     expect(htmlEn).toContain(longEn.slice(-24));
   });
+
+  it("deterministically renders canonical cast facts (hexagram, trigrams, Great Image, line labels and texts) inside the basis panel when snapshot is present", async () => {
+    const { buildDeepReadingKnowledgeBundle } = await import("@/server/generation/deep-reading-knowledge");
+    const facts = {
+      method: "three_coin" as const,
+      algorithmVersion: "three-coin-v1",
+      classicMappingVersion: "king-wen-v1",
+      lineValuesBottomUp: [8, 8, 9, 9, 8, 8] as [8, 8, 9, 9, 8, 8],
+      primaryHexagramNumber: 62,
+      movingLinePositions: [3, 4],
+      relatingHexagramNumber: 2,
+      readingVariant: "multiple_moving" as const,
+    };
+    const knowledge = await buildDeepReadingKnowledgeBundle(facts);
+    const snapshot = {
+      schemaVersion: "deep-reading-context-v2" as const,
+      coreQuestionAtCast: "我现在应该继续留在目前的公司，还是主动寻找新的职业机会？",
+      scene: "career" as const,
+      castMethod: "three_coin" as const,
+      methodVersion: "three-coin-v1",
+      facts,
+      snapshotAt: "2026-12-14T00:00:00.000Z",
+      knowledgeVersion: knowledge.version,
+      risk: { status: "allowed" as const, ruleVersion: "risk-v1", reasonCode: "NONE" },
+      knowledge,
+      locale: "zh-Hans" as const,
+    };
+    const model = normalizeDeepReadingViewModel({
+      schemaVersion: "deep-reading-v3",
+      readingVariant: "multiple_moving",
+      directAnswer: "此刻宜小不宜大，先在现职做低成本调整并以可撤回方式接触外部信息，再依据事实决定去留。",
+      whyThisReading: "本卦小过与动爻九三、九四及变卦坤共同提示稳中求准，先防具体隐患并给局势留出观察和自然显形的空间。",
+      whatMattersMost: ["分辨具体隐患与泛化不安，保留现实边界。"],
+      whatToDoNext: ["列出可核实的现职问题并观察两周实际回应。"],
+      uncertaintyAndBoundaries: "卦象仅提供结构性思考参考，无法替代对公司现状、外部机会与个人财务缓冲条件的现实核实，也不构成确定性预测。",
+      interpretiveBasisReferences: [{ evidenceId: "primary.judgment" }, { evidenceId: "primary.line.3.classical" }],
+      disclaimer: "本解读仅用于结合卦象的个人思考与参考，不构成专业建议。",
+    }, snapshot);
+    expect(model?.canonicalCastFacts?.primary.number).toBe(62);
+
+    const htmlZh = renderToStaticMarkup(
+      <AiDeepReadingResult
+        model={model!}
+        question={snapshot.coreQuestionAtCast}
+        createdAt={snapshot.snapshotAt}
+        locale="zh-Hans"
+        freeHref="/zh/readings/result?session=cast-62"
+      />,
+    );
+    expect(htmlZh).toContain("data-canonical-cast-facts");
+    expect(htmlZh).toContain("雷山小过 · 上震雷下艮山");
+    expect(htmlZh).toContain("山上有雷，小过");
+    expect(htmlZh).toContain("九三：弗过防之");
+    expect(htmlZh).toContain("九四：无咎，弗过遇之");
+    expect(htmlZh).toContain("第 2 卦 · 坤");
+  });
 });

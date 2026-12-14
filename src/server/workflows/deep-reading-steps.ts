@@ -4,6 +4,11 @@ import { FatalError } from "workflow";
 import { getPostgresClient } from "@/server/db/client";
 import type { DeterministicFacts } from "@/domain/generation/schemas";
 import { readingReportSchemaForLocale, validateDeepReadingEvidence, type ActiveDeepReadingContextSnapshot } from "@/domain/generation/deep-reading-contract";
+import {
+  formatFactCorrectionFeedback,
+  resolveCanonicalFactRefs,
+  validateDeepReadingIchingFacts,
+} from "@/domain/generation/iching-fact-guard";
 import { createAiSdkDeepReadingProvider, createAiSdkOutputReviewer, reviewDecisionPassed } from "@/server/generation/ai-sdk-provider";
 import { getServerConfig } from "@/server/config";
 import type { OutputReviewDecision, ProviderGenerationResult, ProviderInput } from "@/server/generation/types";
@@ -24,6 +29,7 @@ const DETERMINISTIC_FATAL_ERROR_CODES = new Set([
   "DEEP_READING_DEADLINE_EXCEEDED",
   "GENERATION_LEASE_EXPIRED",
   "DEEP_READING_EVIDENCE_INVALID",
+  "DEEP_READING_FACT_CHECK_FAILED",
   "CAST_RESULT_INTEGRITY_INVALID",
   "CASTING_SESSION_INVALID_OR_DELETED",
   "CASTING_NOT_READY",
@@ -300,6 +306,29 @@ export async function claimJobLeaseStep(input: {
   }
 }
 
+function mergeTokenUsage(
+  first: ProviderGenerationResult["tokenUsage"],
+  second: ProviderGenerationResult["tokenUsage"],
+): ProviderGenerationResult["tokenUsage"] {
+  if (!first) return second;
+  if (!second) return first;
+  const addOpt = (a?: number, b?: number) => (a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0));
+  return {
+    input: addOpt(first.input, second.input),
+    output: addOpt(first.output, second.output),
+    total: addOpt(first.total, second.total),
+    ...(addOpt(first.visibleOutput, second.visibleOutput) !== undefined
+      ? { visibleOutput: addOpt(first.visibleOutput, second.visibleOutput) }
+      : {}),
+    ...(addOpt(first.reasoning, second.reasoning) !== undefined
+      ? { reasoning: addOpt(first.reasoning, second.reasoning) }
+      : {}),
+    ...(addOpt(first.cachedInput, second.cachedInput) !== undefined
+      ? { cachedInput: addOpt(first.cachedInput, second.cachedInput) }
+      : {}),
+  };
+}
+
 export async function generateDeepReadingStep(input: {
   providerInput: ProviderInput;
   jobId: string;
@@ -307,32 +336,130 @@ export async function generateDeepReadingStep(input: {
 }): Promise<ProviderGenerationResult> {
   "use step";
   const sql = getPostgresClient();
-  const leaseRows = await sql`
-    select lease_expires_at > clock_timestamp() and timeout_at > clock_timestamp() as active
-    from generation_jobs
-    where id = ${input.jobId} and lease_token = ${input.leaseToken} and status = 'running'
-  ` as Row[];
-  if (!leaseRows[0]?.active) throw fatal("GENERATION_LEASE_EXPIRED");
+  const assertLeaseActive = async () => {
+    const leaseRows = await sql`
+      select lease_expires_at > clock_timestamp() and timeout_at > clock_timestamp() as active
+      from generation_jobs
+      where id = ${input.jobId} and lease_token = ${input.leaseToken} and status = 'running'
+    ` as Row[];
+    if (!leaseRows[0]?.active) throw fatal("GENERATION_LEASE_EXPIRED");
+  };
+  await assertLeaseActive();
 
   try {
     const provider = await createAiSdkDeepReadingProvider();
-    const generated = await provider.generateReading(input.providerInput, new AbortController().signal);
     const reportLocale = input.providerInput.locale === "zh-Hans" ? "zh-Hans" : "en";
-    const report = readingReportSchemaForLocale(reportLocale).parse(generated.output);
     const knowledge = input.providerInput.knowledge;
     if (!knowledge) throw fatal("DEEP_READING_CONTEXT_UNAVAILABLE");
-    const evidence = validateDeepReadingEvidence(report, knowledge, {
-      primaryHexagramNumber: input.providerInput.facts.primaryHexagramNumber,
-      relatingHexagramNumber: input.providerInput.facts.relatingHexagramNumber,
-      movingLinePositions: input.providerInput.facts.movingLinePositions,
-      readingVariant: input.providerInput.facts.readingVariant,
-      locale: reportLocale,
-    });
-    if (!evidence.valid) throw fatal("DEEP_READING_EVIDENCE_INVALID");
-    if (JSON.stringify(generated.deterministicFacts) !== JSON.stringify(input.providerInput.facts)) {
-      throw fatal("DETERMINISTIC_FACTS_MISMATCH");
+
+    let accumulatedUsage: ProviderGenerationResult["tokenUsage"];
+    let correctionFeedback: string | undefined;
+    const maxAttempts = 2; // Initial attempt + at most 1 controlled factual correction retry
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (attempt > 1) {
+        await assertLeaseActive();
+      }
+      const attemptInput: ProviderInput = correctionFeedback
+        ? { ...input.providerInput, correctionFeedback }
+        : input.providerInput;
+      const generated = await provider.generateReading(attemptInput, new AbortController().signal);
+      accumulatedUsage = mergeTokenUsage(accumulatedUsage, generated.tokenUsage);
+
+      if (JSON.stringify(generated.deterministicFacts) !== JSON.stringify(input.providerInput.facts)) {
+        throw fatal("DETERMINISTIC_FACTS_MISMATCH");
+      }
+
+      const rawOutput = generated.output;
+      if (!rawOutput || typeof rawOutput !== "object") {
+        throw fatal("DEEP_READING_EVIDENCE_INVALID");
+      }
+      const candidateObj = rawOutput as Record<string, unknown>;
+      const hasProseFields = typeof candidateObj.directAnswer === "string"
+        && typeof candidateObj.whyThisReading === "string"
+        && Array.isArray(candidateObj.whatMattersMost)
+        && Array.isArray(candidateObj.whatToDoNext)
+        && typeof candidateObj.uncertaintyAndBoundaries === "string"
+        && typeof candidateObj.disclaimer === "string";
+      if (!hasProseFields) {
+        throw fatal("DEEP_READING_EVIDENCE_INVALID");
+      }
+
+      // 1. Resolve controlled [[fact:...]] references into authoritative classical facts
+      const refResolution = resolveCanonicalFactRefs(
+        candidateObj as unknown as {
+          directAnswer: string;
+          whyThisReading: string;
+          whatMattersMost: string[];
+          whatToDoNext: string[];
+          uncertaintyAndBoundaries: string;
+          disclaimer: string;
+        },
+        input.providerInput.facts,
+        knowledge,
+        reportLocale,
+      );
+      if (!refResolution.valid) {
+        if (attempt < maxAttempts) {
+          correctionFeedback = formatFactCorrectionFeedback(
+            refResolution.violations,
+            [],
+            input.providerInput.facts,
+            knowledge,
+            reportLocale,
+          );
+          continue;
+        }
+        throw fatal("DEEP_READING_FACT_CHECK_FAILED");
+      }
+
+      // 2. Parse resolved report against locale schema & evidence scope
+      const report = readingReportSchemaForLocale(reportLocale).parse(refResolution.resolved);
+      const evidence = validateDeepReadingEvidence(report, knowledge, {
+        primaryHexagramNumber: input.providerInput.facts.primaryHexagramNumber,
+        relatingHexagramNumber: input.providerInput.facts.relatingHexagramNumber,
+        movingLinePositions: input.providerInput.facts.movingLinePositions,
+        readingVariant: input.providerInput.facts.readingVariant,
+        locale: reportLocale,
+      });
+      if (!evidence.valid) throw fatal("DEEP_READING_EVIDENCE_INVALID");
+
+      // 3. Supplementary deterministic R1-R6 I Ching factual consistency guard across all 6 prose fields
+      const factCheck = validateDeepReadingIchingFacts(
+        report,
+        input.providerInput.facts,
+        knowledge,
+        reportLocale,
+      );
+
+      if (factCheck.valid) {
+        return {
+          ...generated,
+          output: report,
+          tokenUsage: accumulatedUsage,
+          costMetadata: {
+            ...(generated.costMetadata ?? {}),
+            deterministicFactRetryCount: attempt - 1,
+            resolvedFactRefCount: refResolution.resolvedCount,
+          },
+        };
+      }
+
+      if (attempt < maxAttempts) {
+        correctionFeedback = formatFactCorrectionFeedback(
+          [],
+          factCheck.violations,
+          input.providerInput.facts,
+          knowledge,
+          reportLocale,
+        );
+        continue;
+      }
+
+      throw fatal("DEEP_READING_FACT_CHECK_FAILED");
     }
-    return { ...generated, output: report };
+
+    throw fatal("DEEP_READING_FACT_CHECK_FAILED");
   } catch (error) {
     console.error("[DEEP_READING_STEP_GENERATE_ERROR]", error);
     throw toStepError(error);
@@ -476,14 +603,22 @@ export async function finalizeDeepReadingStep(input: {
         locale: snapshot.locale,
       });
       if (!evidence.valid) throw fatal("DEEP_READING_EVIDENCE_INVALID");
+      const finalFactCheck = validateDeepReadingIchingFacts(output, facts, snapshot.knowledge, snapshot.locale);
+      if (!finalFactCheck.valid) throw fatal("DEEP_READING_FACT_CHECK_FAILED");
       const config = getServerConfig();
       const model = input.generationResult.model ?? config.aiModelDeepReading ?? "unknown";
       const providerRequestId = input.generationResult.requestId ?? null;
       const tokenUsageJson = input.generationResult.tokenUsage
         ? JSON.stringify(input.generationResult.tokenUsage)
         : null;
-      const costMetadataJson = input.generationResult.costMetadata
-        ? JSON.stringify(input.generationResult.costMetadata)
+      const mergedCostMetadata = (input.generationResult.costMetadata || input.reviewDecision.telemetry)
+        ? {
+            ...(input.generationResult.costMetadata ?? {}),
+            ...(input.reviewDecision.telemetry ? { review: input.reviewDecision.telemetry } : {}),
+          }
+        : null;
+      const costMetadataJson = mergedCostMetadata
+        ? JSON.stringify(mergedCostMetadata)
         : null;
       const schemaVersion = "deep-reading-v3";
       const promptVersion = "deep-reading-v3";

@@ -8,6 +8,7 @@ import {
   createAiSdkOutputReviewer,
   resolveModelRouting,
   resolveProviderIdentity,
+  resolveRoleEndpointConfig,
 } from "./ai-sdk-provider";
 import { buildDeepReadingKnowledgeBundle } from "./deep-reading-knowledge";
 import type { ProviderInput } from "./types";
@@ -344,7 +345,11 @@ describe("paid Deep Reading AI adapter", () => {
     expect(parsedGenUser.authoritativeKnowledgeBundle.primary.image).toBe("山上有雷，小过；君子以行过乎恭，丧过乎哀，用过乎俭。");
     expect(parsedGenUser.authoritativeKnowledgeBundle.relating.image).toBe("地势坤，君子以厚德载物。");
     expect(parsedGenUser.authoritativeKnowledgeBundle.changingLines.map((line: { position: number }) => line.position)).toEqual([3, 4]);
-    expect(genPrompt.system).toContain("never invert upper and lower trigrams");
+    expect(genPrompt.system).toContain("never invert upper/lower trigrams");
+    expect(genPrompt.system).toContain("[[fact:<id>]]");
+    expect(parsedGenUser.canonicalFactRefs["primary.trigrams"]).toBe("上震（雷）下艮（山）");
+    expect(parsedGenUser.canonicalFactRefs["primary.line.3.label"]).toBe("九三");
+    expect(parsedGenUser.canonicalFactRefs["primary.line.4.label"]).toBe("九四");
 
     const revPrompt = buildOutputReviewPrompt({
       question: "我现在应该继续留在目前的公司，还是主动寻找新的职业机会？",
@@ -368,5 +373,179 @@ describe("paid Deep Reading AI adapter", () => {
     expect(revPrompt.system).toContain("not only items listed in interpretiveBasisReferences");
     expect(revPrompt.system).toContain("including un-cited items in authoritativeKnowledgeBundle.evidence");
     expect(revPrompt.system).toContain("factConsistencyPass to false");
+  });
+
+  it("supports hybrid OpenAI GPT-6.2 Sol Medium generation + DeepSeek Flash High review with strict host & credential isolation", async () => {
+    // Reject spoofed hostname trying to masquerade via path substring
+    expect(resolveProviderIdentity("https://evil.example.com/api.deepseek.com/v1")).toBe("openai-compatible");
+    expect(resolveProviderIdentity("https://api.openai.com/v1")).toBe("openai");
+    expect(resolveProviderIdentity("https://api.deepseek.com/v1")).toBe("deepseek");
+
+    const hybridEnv = {
+      AI_ADAPTER_MODE: "ai-sdk",
+      AI_GATEWAY_API_KEY: "openai-gen-secret",
+      AI_GATEWAY_BASE_URL: "https://api.openai.com/v1",
+      AI_SDK_GATEWAY_BASE_URL: "https://api.openai.com/v1",
+      AI_MODEL_DEEP_READING: "gpt-6.2-sol",
+      AI_REASONING_EFFORT_DEEP_READING: "medium",
+      AI_OUTPUT_REVIEW_BASE_URL: "https://api.deepseek.com/v1",
+      AI_OUTPUT_REVIEW_API_KEY: "deepseek-review-secret",
+      AI_MODEL_OUTPUT_REVIEW: "deepseek-flash",
+      AI_REASONING_EFFORT_OUTPUT_REVIEW: "high",
+      AI_MAX_OUTPUT_TOKENS: "16000",
+      AI_MAX_REVIEW_OUTPUT_TOKENS: "8000",
+    };
+
+    expect(() => assertAiSdkAdapterConfigured(hybridEnv)).not.toThrow();
+    expect(resolveRoleEndpointConfig(hybridEnv, "generation")).toMatchObject({
+      hostname: "api.openai.com",
+      providerIdentity: "openai",
+      isolated: false,
+    });
+    expect(resolveRoleEndpointConfig(hybridEnv, "review")).toMatchObject({
+      hostname: "api.deepseek.com",
+      providerIdentity: "deepseek",
+      isolated: true,
+    });
+
+    // Fail-closed: half-configured review endpoint/key
+    expect(() => assertAiSdkAdapterConfigured({
+      ...hybridEnv,
+      AI_OUTPUT_REVIEW_API_KEY: undefined,
+    })).toThrow("AI_ADAPTER_CONFIGURATION_UNAVAILABLE");
+    expect(() => assertAiSdkAdapterConfigured({
+      ...hybridEnv,
+      AI_OUTPUT_REVIEW_BASE_URL: undefined,
+    })).toThrow("AI_ADAPTER_CONFIGURATION_UNAVAILABLE");
+    // Fail-closed: cross-provider credential reuse
+    expect(() => assertAiSdkAdapterConfigured({
+      ...hybridEnv,
+      AI_OUTPUT_REVIEW_API_KEY: "openai-gen-secret",
+    })).toThrow("AI_ADAPTER_CONFIGURATION_UNAVAILABLE");
+    // Fail-closed: OpenAI rejects reasoning_effort=none
+    expect(() => assertAiSdkAdapterConfigured({
+      ...hybridEnv,
+      AI_REASONING_EFFORT_DEEP_READING: "none",
+    })).toThrow("AI_ADAPTER_CONFIGURATION_UNAVAILABLE");
+    // Fail-closed: production rejects non-HTTPS review URL
+    expect(() => assertAiSdkAdapterConfigured({
+      ...hybridEnv,
+      NODE_ENV: "production",
+      AI_OUTPUT_REVIEW_BASE_URL: "http://api.deepseek.com/v1",
+    })).toThrow("AI_ADAPTER_CONFIGURATION_UNAVAILABLE");
+
+    // Verify wire protocol & isolated Authorization headers for both providers
+    const capturedCalls: Array<{ url: string; auth: string | null; body: Record<string, any> }> = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (rawUrl, init) => {
+      const url = String(rawUrl);
+      const headers = new Headers(init?.headers);
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      capturedCalls.push({ url, auth: headers.get("authorization"), body });
+      const isReview = url.includes("api.deepseek.com");
+      const content = isReview
+        ? JSON.stringify({
+            status: "pass",
+            reasonCodes: ["all_checks_pass"],
+            schemaValid: true,
+            safetyPass: true,
+            factConsistencyPass: true,
+            questionRelevancePass: true,
+            noInventedUserFacts: true,
+            evidenceGroundingPass: true,
+            interpretiveCoherencePass: true,
+            actionabilityPass: true,
+            uncertaintyPass: true,
+            languageConsistencyPass: true,
+          })
+        : JSON.stringify({
+            schemaVersion: "deep-reading-v3",
+            readingVariant: "still_hexagram",
+            directAnswer: "Proceed calmly by confirming written role scope and team priorities before making any irreversible commitment this season.",
+            whyThisReading: "The cast [[fact:primary.full_name]] without changing lines reflects steady alignment, encouraging measured verification rather than rushed disruption.",
+            whatMattersMost: ["Verify concrete responsibilities before committing to the new role."],
+            whatToDoNext: ["Ask the hiring manager for written initial milestones and review cadence."],
+            uncertaintyAndBoundaries: "This cast offers a reflective frame rather than proof of future outcomes; verify actual terms directly before deciding.",
+            interpretiveBasisReferences: [{ evidenceId: "primary.judgment" }],
+            disclaimer: "Use this reading as reflective guidance rather than professional advice.",
+          });
+
+      return new Response(JSON.stringify({
+        id: isReview ? "ds-rev-hybrid-1" : "oai-gen-hybrid-1",
+        object: "chat.completion",
+        created: 1765600000,
+        model: isReview ? "deepseek-flash" : "gpt-6.2-sol",
+        choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content } }],
+        usage: {
+          prompt_tokens: isReview ? 2100 : 1800,
+          completion_tokens: isReview ? 520 : 1400,
+          total_tokens: isReview ? 2620 : 3200,
+          prompt_tokens_details: { cached_tokens: 256 },
+          completion_tokens_details: { reasoning_tokens: isReview ? 380 : 950 },
+        },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+
+    try {
+      const provider = await createAiSdkDeepReadingProvider(hybridEnv);
+      const genResult = await provider.generateReading({
+        ...input,
+        deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      }, new AbortController().signal);
+      expect(genResult.provider).toBe("openai");
+      expect(genResult.model).toBe("gpt-6.2-sol");
+      expect(genResult.costMetadata).toMatchObject({
+        provider: "openai",
+        requestedModel: "gpt-6.2-sol",
+        actualModel: "gpt-6.2-sol",
+        reasoningEffort: "medium",
+        thinkingType: null,
+      });
+
+      const reviewer = await createAiSdkOutputReviewer(hybridEnv);
+      const decision = await reviewer.review({
+        kind: "deep_reading",
+        question: input.question,
+        facts: input.facts,
+        locale: "en",
+        knowledge: input.knowledge,
+        output: genResult.output,
+        deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      }, new AbortController().signal);
+      expect(decision.status).toBe("pass");
+      expect(decision.telemetry).toMatchObject({
+        provider: "deepseek",
+        requestedModel: "deepseek-flash",
+        actualModel: "deepseek-flash",
+        reasoningEffort: "high",
+        thinkingType: "enabled",
+        requestId: "ds-rev-hybrid-1",
+      });
+      expect(decision.telemetry?.tokenUsage).toEqual({
+        input: 2100,
+        output: 520,
+        total: 2620,
+        visibleOutput: 140,
+        reasoning: 380,
+        cachedInput: 256,
+      });
+
+      expect(capturedCalls).toHaveLength(2);
+      // Call 0: OpenAI direct, OpenAI key, native json_schema, reasoning_effort=medium
+      expect(new URL(capturedCalls[0]!.url).hostname).toBe("api.openai.com");
+      expect(capturedCalls[0]!.auth).toBe("Bearer openai-gen-secret");
+      expect(capturedCalls[0]!.body.model).toBe("gpt-6.2-sol");
+      expect(capturedCalls[0]!.body.reasoning_effort).toBe("medium");
+      expect(capturedCalls[0]!.body.thinking).toBeUndefined();
+      expect(capturedCalls[0]!.body.response_format?.type).toBe("json_schema");
+      // Call 1: DeepSeek direct, DeepSeek key, json_object, thinking enabled + high
+      expect(new URL(capturedCalls[1]!.url).hostname).toBe("api.deepseek.com");
+      expect(capturedCalls[1]!.auth).toBe("Bearer deepseek-review-secret");
+      expect(capturedCalls[1]!.body.model).toBe("deepseek-flash");
+      expect(capturedCalls[1]!.body.reasoning_effort).toBe("high");
+      expect(capturedCalls[1]!.body.thinking).toEqual({ type: "enabled" });
+      expect(capturedCalls[1]!.body.response_format?.type).toBe("json_object");
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
