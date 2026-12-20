@@ -430,13 +430,15 @@ export function SceneNavigation({
                   aria-hidden={active ? undefined : true}
                   tabIndex={active ? 0 : -1}
                 >
-                  <img
-                    src={index <= partnerPreloadedThrough ? partner.src : undefined}
-                    alt=""
-                    width={partner.width}
-                    height={partner.height}
-                    decoding="async"
-                  />
+                  {index <= partnerPreloadedThrough ? (
+                    <img
+                      src={partner.src}
+                      alt=""
+                      width={partner.width}
+                      height={partner.height}
+                      decoding="async"
+                    />
+                  ) : null}
                 </a>
               );
             })}

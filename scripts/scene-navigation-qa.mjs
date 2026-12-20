@@ -8,6 +8,7 @@ const {default:chromium}=await import('@sparticuz/chromium');
 const {resolveChromeExecutable}=await import('./browser-runtime.mjs');
 const base=process.env.PUBLIC_V1_TEST_BASE_URL||'http://127.0.0.1:3056';
 const PARTNER_FOCUS_PAUSE_ASSERT_MS=5600;
+const PARTNER_FULL_CYCLE_WAIT_MS=55000;
 const HISTORICAL_MEI_HUA_CAPTION='Cast from the current time';
 const MEI_HUA_CAPTION='Cast by number and time';
 const ABOUT_LABEL={en:'About Quick I Ching',zh:'关于 Quick I Ching'};
@@ -41,7 +42,7 @@ async function readPartnerSnapshot(page){
      tabIndex:link.getAttribute('tabindex'),
      opacity:Number(style.opacity),
      pointerEvents:style.pointerEvents,
-     src:image?.getAttribute('src'),
+     src:image?.getAttribute('src')??null,
      complete:image?.complete,
      naturalWidth:image?.naturalWidth,
      naturalHeight:image?.naturalHeight,
@@ -50,13 +51,13 @@ async function readPartnerSnapshot(page){
   };
  });
 }
-async function waitForPartnerRest(page,id){
+async function waitForPartnerRest(page,id,timeout=30000){
  await page.waitForFunction(expected=>{
   const root=document.querySelector('.scene-partnership');
   if(!root)return false;
   const moving=root.querySelector('[data-partner-state="entering"],[data-partner-state="exiting"]');
   return !moving&&root.querySelector('[data-partner-state="active"]')?.getAttribute('data-partner-id')===expected;
- },{timeout:30000},id);
+ },{timeout},id);
 }
 async function openSceneHome(page,locale){
  const home=locale==='en'?'/':'/zh';
@@ -130,7 +131,8 @@ async function verifyPartnerRotation(page,prefix,{verifyClicks=false}={}){
   ['hicyou','https://hicyou.com','https://hicyou.com/badge/featured-light.svg'],
  ];
  for(const [index,[id,href,src]] of sequence.entries()){
-  await waitForPartnerRest(page,id);
+  // Initial navigation can settle after the first slot appears. Align to one full natural cycle.
+  await waitForPartnerRest(page,id,index===0?PARTNER_FULL_CYCLE_WAIT_MS:30000);
   const next=sequence[index+2];
   if(next?.[2]){
    const nextSrc=await page.$eval(`.scene-partner-link[data-partner-id="${next[0]}"] img`,image=>image.getAttribute('src'));
@@ -254,8 +256,8 @@ try {
  for(const button of await page.$$('button'))if(await button.evaluate(node=>node.textContent==='Decline'))await button.click();
  await page.waitForSelector('.scene-navigation');
  await openSceneHome(page,'en');
- await verifyPartnerFocusPauseResume(page,'Desktop EN');
  await verifyPartnerRotation(page,'Desktop EN',{verifyClicks:true});
+ await verifyPartnerFocusPauseResume(page,'Desktop EN');
  for(const locale of ['en','zh']){
   await page.setViewport({width:390,height:844,deviceScaleFactor:1});
   const mobilePartner=await openSceneHome(page,locale);
