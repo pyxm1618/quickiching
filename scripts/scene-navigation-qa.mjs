@@ -64,9 +64,9 @@ async function openSceneHome(page,locale){
  await page.waitForSelector('.scene-navigation');
  await page.waitForFunction(()=>!document.querySelector('.scene-partnership [data-partner-state="entering"],.scene-partnership [data-partner-state="exiting"]'),{timeout:3000});
  try {
-  await page.waitForFunction(()=>[...document.querySelectorAll('.scene-partnership img')].every(image=>image.complete&&image.naturalWidth>0&&image.naturalHeight>0),{timeout:10000});
+  await page.waitForFunction(()=>[...document.querySelectorAll('.scene-partnership img[src]')].every(image=>image.complete&&image.naturalWidth>0&&image.naturalHeight>0),{timeout:10000});
  } catch {
-  const failedImages=await page.$eval('.scene-partnership',root=>[...root.querySelectorAll('.scene-partner-link')].map(link=>{const image=link.querySelector('img');return {id:link.getAttribute('data-partner-id'),src:image?.currentSrc||image?.getAttribute('src'),complete:image?.complete,naturalWidth:image?.naturalWidth,naturalHeight:image?.naturalHeight};}).filter(image=>image.complete!==true||Number(image.naturalWidth)<=0||Number(image.naturalHeight)<=0));
+  const failedImages=await page.$eval('.scene-partnership',root=>[...root.querySelectorAll('.scene-partner-link')].map(link=>{const image=link.querySelector('img');return {id:link.getAttribute('data-partner-id'),src:image?.currentSrc||image?.getAttribute('src'),complete:image?.complete,naturalWidth:image?.naturalWidth,naturalHeight:image?.naturalHeight};}).filter(image=>image.src&&(image.complete!==true||Number(image.naturalWidth)<=0||Number(image.naturalHeight)<=0)));
   throw new Error(`PARTNER_IMAGE_NOT_READY:${JSON.stringify(failedImages)}`);
  }
  const partnership=await readPartnerSnapshot(page);
@@ -79,9 +79,9 @@ async function openSceneHome(page,locale){
  check('LaunchKiwi partnership retained',partnership.links.some(link=>link.id==='launchkiwi'&&link.href==='https://launchkiwi.com/p/quick-i-ching'&&link.src==='https://launchkiwi.com/badge-light.svg'));
  check('SaaS Cubes partnership retained',partnership.links.some(link=>link.id==='saas-cubes'&&link.href==='https://saascubes.com/'&&link.src==='https://saascubes.com/images/badges/badge-light.png'));
  check('LaunchBuck partnership retained',partnership.links.some(link=>link.id==='launchbuck'&&link.href==='https://launchbuck.com/p/quick-i-ching'&&link.src==='https://launchbuck.com/badges/card-light.png'));
- check('SumoDir partnership present',partnership.links.some(link=>link.id==='sumodir'&&link.href==='https://sumodir.com'&&link.src==='https://sumodir.com/badge.png'));
- check('ToolDirs partnership present',partnership.links.some(link=>link.id==='tooldirs'&&link.href==='https://tooldirs.com'&&link.src==='https://tooldirs.com/badge/badge_light.svg'));
- check('HiCyou partnership present',partnership.links.some(link=>link.id==='hicyou'&&link.href==='https://hicyou.com'&&link.src==='https://hicyou.com/badge/featured-light.svg'));
+ check('SumoDir partnership present without eager image',partnership.links.some(link=>link.id==='sumodir'&&link.href==='https://sumodir.com'&&link.src===null));
+ check('ToolDirs partnership present without eager image',partnership.links.some(link=>link.id==='tooldirs'&&link.href==='https://tooldirs.com'&&link.src===null));
+ check('HiCyou partnership present without eager image',partnership.links.some(link=>link.id==='hicyou'&&link.href==='https://hicyou.com'&&link.src===null));
  check('Partner links open safely',partnership.links.every(link=>link.target==='_blank'&&link.rel?.split(/\s+/).includes('noopener')&&link.rel?.split(/\s+/).includes('noreferrer')));
  check('Only one partner badge visible at rest',partnership.links.filter(link=>link.state==='active'&&link.opacity>.9&&link.pointerEvents==='auto').length===1&&partnership.links.filter(link=>link.opacity>.01).length===1);
  check('Partner viewport clips instead of scrolling',partnership.viewport?.overflowX==='hidden'&&partnership.viewport?.overflowY==='hidden');
@@ -91,7 +91,7 @@ async function openSceneHome(page,locale){
  await new Promise(resolve=>setTimeout(resolve,80));
  const afterWheel=await page.$eval('.scene-partner-viewport',viewport=>({scrollTop:viewport.scrollTop,scrollLeft:viewport.scrollLeft}));
  check('Manual partner scrolling is disabled',afterWheel.scrollTop===viewportBox.scrollTop&&afterWheel.scrollLeft===viewportBox.scrollLeft);
- for(const link of partnership.links){
+ for(const link of partnership.links.filter(link=>link.src)){
   check(`Partner image ready: ${link.id} complete=${link.complete} width=${link.naturalWidth} height=${link.naturalHeight} src=${link.src}`,
    link.complete===true&&Number(link.naturalWidth)>0&&Number(link.naturalHeight)>0);
  }
@@ -125,12 +125,21 @@ async function verifyPartnerRotation(page,prefix,{verifyClicks=false}={}){
   ['launchkiwi','https://launchkiwi.com/p/quick-i-ching'],
   ['saas-cubes','https://saascubes.com/'],
   ['launchbuck','https://launchbuck.com/p/quick-i-ching'],
-  ['sumodir','https://sumodir.com'],
-  ['tooldirs','https://tooldirs.com'],
-  ['hicyou','https://hicyou.com'],
+  ['sumodir','https://sumodir.com','https://sumodir.com/badge.png'],
+  ['tooldirs','https://tooldirs.com','https://tooldirs.com/badge/badge_light.svg'],
+  ['hicyou','https://hicyou.com','https://hicyou.com/badge/featured-light.svg'],
  ];
- for(const [id,href] of sequence){
+ for(const [index,[id,href,src]] of sequence.entries()){
   await waitForPartnerRest(page,id);
+  const next=sequence[index+2];
+  if(next?.[2]){
+   const nextSrc=await page.$eval(`.scene-partner-link[data-partner-id="${next[0]}"] img`,image=>image.getAttribute('src'));
+   check(`${prefix}: ${next[0]} image starts two slots early`,nextSrc===next[2]);
+  }
+  if(src){
+   const ready=await page.$eval(`.scene-partner-link[data-partner-id="${id}"][data-partner-state="active"] img`,(image,expected)=>image.getAttribute('src')===expected&&image.complete&&image.naturalWidth>0&&image.naturalHeight>0,src);
+   check(`${prefix}: ${id} image is ready in its active slot`,ready);
+  }
   check(`${prefix}: automatic rotation reaches ${id}`,true);
   if(verifyClicks)await verifyActivePartnerClick(page,id,href,prefix);
  }

@@ -74,13 +74,13 @@ describe("approved scene navigation integration",()=>{
   expect(home).toContain('href="https://launchbuck.com/p/quick-i-ching"');
   expect(home).toContain('src="https://launchbuck.com/badges/card-light.png" alt="" width="190" height="58"');
   expect(home).toContain('href="https://sumodir.com"');
-  expect(home).toContain('src="https://sumodir.com/badge.png" alt="" width="200" height="54"');
+  expect(home).not.toContain('src="https://sumodir.com/badge.png"');
   expect(home).toContain('aria-label="Featured on SumoDir"');
   expect(home).toContain('href="https://tooldirs.com"');
-  expect(home).toContain('src="https://tooldirs.com/badge/badge_light.svg" alt="" width="171" height="54"');
+  expect(home).not.toContain('src="https://tooldirs.com/badge/badge_light.svg"');
   expect(home).toContain('aria-label="Featured on ToolDirs"');
   expect(home).toContain('href="https://hicyou.com"');
-  expect(home).toContain('src="https://hicyou.com/badge/featured-light.svg" alt="" width="184" height="54"');
+  expect(home).not.toContain('src="https://hicyou.com/badge/featured-light.svg"');
   expect(home).toContain('aria-label="Featured on HiCyou"');
   expect(home.match(/target="_blank"/g)).toHaveLength(9);
   expect(home.match(/rel="noopener noreferrer"/g)).toHaveLength(9);
