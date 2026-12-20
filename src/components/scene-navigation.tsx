@@ -85,6 +85,33 @@ const PARTNER_BADGES = [
     enLabel: "Open LaunchBuck",
     zhLabel: "打开第六个合作伙伴网站",
   },
+  {
+    id: "sumodir",
+    href: "https://sumodir.com",
+    src: "https://sumodir.com/badge.png",
+    width: 200,
+    height: 54,
+    enLabel: "Featured on SumoDir",
+    zhLabel: "打开合作伙伴 SumoDir 网站",
+  },
+  {
+    id: "tooldirs",
+    href: "https://tooldirs.com",
+    src: "https://tooldirs.com/badge/badge_light.svg",
+    width: 171,
+    height: 54,
+    enLabel: "Featured on ToolDirs",
+    zhLabel: "打开合作伙伴 ToolDirs 网站",
+  },
+  {
+    id: "hicyou",
+    href: "https://hicyou.com",
+    src: "https://hicyou.com/badge/featured-light.svg",
+    width: 184,
+    height: 54,
+    enLabel: "Featured on HiCyou",
+    zhLabel: "打开合作伙伴 HiCyou 网站",
+  },
 ] as const;
 
 type PartnerBadgeState = "active" | "next" | "entering" | "exiting" | "hidden";

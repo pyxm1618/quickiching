@@ -72,13 +72,16 @@ async function openSceneHome(page,locale){
  const partnership=await readPartnerSnapshot(page);
  check('Partnership label is static and outside links',partnership.tag==='DIV'&&Boolean(partnership.label)&&!partnership.labelInsideLink);
  check('Single partner viewport retained',Boolean(partnership.viewport));
- check('Six partner links retained',partnership.links.length===6);
+ check('Nine partner links present',partnership.links.length===9);
  check('Startup Fame partnership retained',partnership.links.some(link=>link.id==='startup-fame'&&link.href==='https://startupfa.me/s/quick-i-ching?utm_source=www.quickiching.com'&&link.src==='/partner-badges/startup-fame-featured-dark.webp'));
  check('Better Launch partnership retained',partnership.links.some(link=>link.id==='better-launch'&&link.href==='https://www.betterlaunch.co/product/quick-i-ching'&&link.src==='https://www.betterlaunch.co/badge-launching-gradient.svg'));
  check('Shipstry partnership retained',partnership.links.some(link=>link.id==='shipstry'&&link.href==='https://shipstry.com/'&&link.src==='https://shipstry.com/badges/featured.svg'));
  check('LaunchKiwi partnership retained',partnership.links.some(link=>link.id==='launchkiwi'&&link.href==='https://launchkiwi.com/p/quick-i-ching'&&link.src==='https://launchkiwi.com/badge-light.svg'));
  check('SaaS Cubes partnership retained',partnership.links.some(link=>link.id==='saas-cubes'&&link.href==='https://saascubes.com/'&&link.src==='https://saascubes.com/images/badges/badge-light.png'));
  check('LaunchBuck partnership retained',partnership.links.some(link=>link.id==='launchbuck'&&link.href==='https://launchbuck.com/p/quick-i-ching'&&link.src==='https://launchbuck.com/badges/card-light.png'));
+ check('SumoDir partnership present',partnership.links.some(link=>link.id==='sumodir'&&link.href==='https://sumodir.com'&&link.src==='https://sumodir.com/badge.png'));
+ check('ToolDirs partnership present',partnership.links.some(link=>link.id==='tooldirs'&&link.href==='https://tooldirs.com'&&link.src==='https://tooldirs.com/badge/badge_light.svg'));
+ check('HiCyou partnership present',partnership.links.some(link=>link.id==='hicyou'&&link.href==='https://hicyou.com'&&link.src==='https://hicyou.com/badge/featured-light.svg'));
  check('Partner links open safely',partnership.links.every(link=>link.target==='_blank'&&link.rel?.split(/\s+/).includes('noopener')&&link.rel?.split(/\s+/).includes('noreferrer')));
  check('Only one partner badge visible at rest',partnership.links.filter(link=>link.state==='active'&&link.opacity>.9&&link.pointerEvents==='auto').length===1&&partnership.links.filter(link=>link.opacity>.01).length===1);
  check('Partner viewport clips instead of scrolling',partnership.viewport?.overflowX==='hidden'&&partnership.viewport?.overflowY==='hidden');
@@ -122,6 +125,9 @@ async function verifyPartnerRotation(page,prefix,{verifyClicks=false}={}){
   ['launchkiwi','https://launchkiwi.com/p/quick-i-ching'],
   ['saas-cubes','https://saascubes.com/'],
   ['launchbuck','https://launchbuck.com/p/quick-i-ching'],
+  ['sumodir','https://sumodir.com'],
+  ['tooldirs','https://tooldirs.com'],
+  ['hicyou','https://hicyou.com'],
  ];
  for(const [id,href] of sequence){
   await waitForPartnerRest(page,id);
@@ -335,7 +341,7 @@ try {
   check(`Latest ${prefix||'English'} Info page header preserved`,await page.$eval('body > header',node=>node.className.includes('infoHeader')&&!node.classList.contains('scene-navigation')));
  }
  check('No browser page errors',report.errors.length===0);
- const partnerRequestFailures=report.requestFailures.filter(item=>/startupfa\.me|betterlaunch\.co|shipstry\.com|launchkiwi\.com|saascubes\.com|launchbuck\.com/.test(item.url));
+ const partnerRequestFailures=report.requestFailures.filter(item=>/startupfa\.me|betterlaunch\.co|shipstry\.com|launchkiwi\.com|saascubes\.com|launchbuck\.com|sumodir\.com|tooldirs\.com|hicyou\.com/.test(item.url));
  check(`No partner badge request failures (${JSON.stringify(partnerRequestFailures)})`,partnerRequestFailures.length===0);
  report.status='PASS';
 } catch(error){report.status='FAIL';report.failure=String(error);process.exitCode=1;console.error(error);}
