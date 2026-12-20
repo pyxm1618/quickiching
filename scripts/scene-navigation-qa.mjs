@@ -8,6 +8,7 @@ const {default:chromium}=await import('@sparticuz/chromium');
 const {resolveChromeExecutable}=await import('./browser-runtime.mjs');
 const base=process.env.PUBLIC_V1_TEST_BASE_URL||'http://127.0.0.1:3056';
 const PARTNER_FOCUS_PAUSE_ASSERT_MS=5600;
+const PARTNER_FULL_CYCLE_WAIT_MS=55000;
 const HISTORICAL_MEI_HUA_CAPTION='Cast from the current time';
 const MEI_HUA_CAPTION='Cast by number and time';
 const ABOUT_LABEL={en:'About Quick I Ching',zh:'关于 Quick I Ching'};
@@ -41,7 +42,7 @@ async function readPartnerSnapshot(page){
      tabIndex:link.getAttribute('tabindex'),
      opacity:Number(style.opacity),
      pointerEvents:style.pointerEvents,
-     src:image?.getAttribute('src'),
+     src:image?.getAttribute('src')??null,
      complete:image?.complete,
      naturalWidth:image?.naturalWidth,
      naturalHeight:image?.naturalHeight,
@@ -50,13 +51,13 @@ async function readPartnerSnapshot(page){
   };
  });
 }
-async function waitForPartnerRest(page,id){
+async function waitForPartnerRest(page,id,timeout=30000){
  await page.waitForFunction(expected=>{
   const root=document.querySelector('.scene-partnership');
   if(!root)return false;
   const moving=root.querySelector('[data-partner-state="entering"],[data-partner-state="exiting"]');
   return !moving&&root.querySelector('[data-partner-state="active"]')?.getAttribute('data-partner-id')===expected;
- },{timeout:30000},id);
+ },{timeout},id);
 }
 async function openSceneHome(page,locale){
  const home=locale==='en'?'/':'/zh';
@@ -64,21 +65,24 @@ async function openSceneHome(page,locale){
  await page.waitForSelector('.scene-navigation');
  await page.waitForFunction(()=>!document.querySelector('.scene-partnership [data-partner-state="entering"],.scene-partnership [data-partner-state="exiting"]'),{timeout:3000});
  try {
-  await page.waitForFunction(()=>[...document.querySelectorAll('.scene-partnership img')].every(image=>image.complete&&image.naturalWidth>0&&image.naturalHeight>0),{timeout:10000});
+  await page.waitForFunction(()=>[...document.querySelectorAll('.scene-partnership img[src]')].every(image=>image.complete&&image.naturalWidth>0&&image.naturalHeight>0),{timeout:10000});
  } catch {
-  const failedImages=await page.$eval('.scene-partnership',root=>[...root.querySelectorAll('.scene-partner-link')].map(link=>{const image=link.querySelector('img');return {id:link.getAttribute('data-partner-id'),src:image?.currentSrc||image?.getAttribute('src'),complete:image?.complete,naturalWidth:image?.naturalWidth,naturalHeight:image?.naturalHeight};}).filter(image=>image.complete!==true||Number(image.naturalWidth)<=0||Number(image.naturalHeight)<=0));
+  const failedImages=await page.$eval('.scene-partnership',root=>[...root.querySelectorAll('.scene-partner-link')].map(link=>{const image=link.querySelector('img');return {id:link.getAttribute('data-partner-id'),src:image?.currentSrc||image?.getAttribute('src'),complete:image?.complete,naturalWidth:image?.naturalWidth,naturalHeight:image?.naturalHeight};}).filter(image=>image.src&&(image.complete!==true||Number(image.naturalWidth)<=0||Number(image.naturalHeight)<=0)));
   throw new Error(`PARTNER_IMAGE_NOT_READY:${JSON.stringify(failedImages)}`);
  }
  const partnership=await readPartnerSnapshot(page);
  check('Partnership label is static and outside links',partnership.tag==='DIV'&&Boolean(partnership.label)&&!partnership.labelInsideLink);
  check('Single partner viewport retained',Boolean(partnership.viewport));
- check('Six partner links retained',partnership.links.length===6);
+ check('Nine partner links present',partnership.links.length===9);
  check('Startup Fame partnership retained',partnership.links.some(link=>link.id==='startup-fame'&&link.href==='https://startupfa.me/s/quick-i-ching?utm_source=www.quickiching.com'&&link.src==='/partner-badges/startup-fame-featured-dark.webp'));
  check('Better Launch partnership retained',partnership.links.some(link=>link.id==='better-launch'&&link.href==='https://www.betterlaunch.co/product/quick-i-ching'&&link.src==='https://www.betterlaunch.co/badge-launching-gradient.svg'));
  check('Shipstry partnership retained',partnership.links.some(link=>link.id==='shipstry'&&link.href==='https://shipstry.com/'&&link.src==='https://shipstry.com/badges/featured.svg'));
  check('LaunchKiwi partnership retained',partnership.links.some(link=>link.id==='launchkiwi'&&link.href==='https://launchkiwi.com/p/quick-i-ching'&&link.src==='https://launchkiwi.com/badge-light.svg'));
  check('SaaS Cubes partnership retained',partnership.links.some(link=>link.id==='saas-cubes'&&link.href==='https://saascubes.com/'&&link.src==='https://saascubes.com/images/badges/badge-light.png'));
  check('LaunchBuck partnership retained',partnership.links.some(link=>link.id==='launchbuck'&&link.href==='https://launchbuck.com/p/quick-i-ching'&&link.src==='https://launchbuck.com/badges/card-light.png'));
+ check('SumoDir partnership present without eager image',partnership.links.some(link=>link.id==='sumodir'&&link.href==='https://sumodir.com'&&link.src===null));
+ check('ToolDirs partnership present without eager image',partnership.links.some(link=>link.id==='tooldirs'&&link.href==='https://tooldirs.com'&&link.src===null));
+ check('HiCyou partnership present without eager image',partnership.links.some(link=>link.id==='hicyou'&&link.href==='https://hicyou.com'&&link.src===null));
  check('Partner links open safely',partnership.links.every(link=>link.target==='_blank'&&link.rel?.split(/\s+/).includes('noopener')&&link.rel?.split(/\s+/).includes('noreferrer')));
  check('Only one partner badge visible at rest',partnership.links.filter(link=>link.state==='active'&&link.opacity>.9&&link.pointerEvents==='auto').length===1&&partnership.links.filter(link=>link.opacity>.01).length===1);
  check('Partner viewport clips instead of scrolling',partnership.viewport?.overflowX==='hidden'&&partnership.viewport?.overflowY==='hidden');
@@ -88,7 +92,7 @@ async function openSceneHome(page,locale){
  await new Promise(resolve=>setTimeout(resolve,80));
  const afterWheel=await page.$eval('.scene-partner-viewport',viewport=>({scrollTop:viewport.scrollTop,scrollLeft:viewport.scrollLeft}));
  check('Manual partner scrolling is disabled',afterWheel.scrollTop===viewportBox.scrollTop&&afterWheel.scrollLeft===viewportBox.scrollLeft);
- for(const link of partnership.links){
+ for(const link of partnership.links.filter(link=>link.src)){
   check(`Partner image ready: ${link.id} complete=${link.complete} width=${link.naturalWidth} height=${link.naturalHeight} src=${link.src}`,
    link.complete===true&&Number(link.naturalWidth)>0&&Number(link.naturalHeight)>0);
  }
@@ -122,9 +126,22 @@ async function verifyPartnerRotation(page,prefix,{verifyClicks=false}={}){
   ['launchkiwi','https://launchkiwi.com/p/quick-i-ching'],
   ['saas-cubes','https://saascubes.com/'],
   ['launchbuck','https://launchbuck.com/p/quick-i-ching'],
+  ['sumodir','https://sumodir.com','https://sumodir.com/badge.png'],
+  ['tooldirs','https://tooldirs.com','https://tooldirs.com/badge/badge_light.svg'],
+  ['hicyou','https://hicyou.com','https://hicyou.com/badge/featured-light.svg'],
  ];
- for(const [id,href] of sequence){
-  await waitForPartnerRest(page,id);
+ for(const [index,[id,href,src]] of sequence.entries()){
+  // Initial navigation can settle after the first slot appears. Align to one full natural cycle.
+  await waitForPartnerRest(page,id,index===0?PARTNER_FULL_CYCLE_WAIT_MS:30000);
+  const next=sequence[index+2];
+  if(next?.[2]){
+   const nextSrc=await page.$eval(`.scene-partner-link[data-partner-id="${next[0]}"] img`,image=>image.getAttribute('src'));
+   check(`${prefix}: ${next[0]} image starts two slots early`,nextSrc===next[2]);
+  }
+  if(src){
+   const ready=await page.$eval(`.scene-partner-link[data-partner-id="${id}"][data-partner-state="active"] img`,(image,expected)=>image.getAttribute('src')===expected&&image.complete&&image.naturalWidth>0&&image.naturalHeight>0,src);
+   check(`${prefix}: ${id} image is ready in its active slot`,ready);
+  }
   check(`${prefix}: automatic rotation reaches ${id}`,true);
   if(verifyClicks)await verifyActivePartnerClick(page,id,href,prefix);
  }
@@ -239,8 +256,8 @@ try {
  for(const button of await page.$$('button'))if(await button.evaluate(node=>node.textContent==='Decline'))await button.click();
  await page.waitForSelector('.scene-navigation');
  await openSceneHome(page,'en');
- await verifyPartnerFocusPauseResume(page,'Desktop EN');
  await verifyPartnerRotation(page,'Desktop EN',{verifyClicks:true});
+ await verifyPartnerFocusPauseResume(page,'Desktop EN');
  for(const locale of ['en','zh']){
   await page.setViewport({width:390,height:844,deviceScaleFactor:1});
   const mobilePartner=await openSceneHome(page,locale);
@@ -335,7 +352,7 @@ try {
   check(`Latest ${prefix||'English'} Info page header preserved`,await page.$eval('body > header',node=>node.className.includes('infoHeader')&&!node.classList.contains('scene-navigation')));
  }
  check('No browser page errors',report.errors.length===0);
- const partnerRequestFailures=report.requestFailures.filter(item=>/startupfa\.me|betterlaunch\.co|shipstry\.com|launchkiwi\.com|saascubes\.com|launchbuck\.com/.test(item.url));
+ const partnerRequestFailures=report.requestFailures.filter(item=>/startupfa\.me|betterlaunch\.co|shipstry\.com|launchkiwi\.com|saascubes\.com|launchbuck\.com|sumodir\.com|tooldirs\.com|hicyou\.com/.test(item.url));
  check(`No partner badge request failures (${JSON.stringify(partnerRequestFailures)})`,partnerRequestFailures.length===0);
  report.status='PASS';
 } catch(error){report.status='FAIL';report.failure=String(error);process.exitCode=1;console.error(error);}

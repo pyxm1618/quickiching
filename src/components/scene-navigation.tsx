@@ -30,6 +30,9 @@ type Panel = "methods" | "info";
 
 const PARTNER_ROTATION_INTERVAL_MS = 5000;
 const PARTNER_TRANSITION_MS = 420;
+// The existing six badges load as before; later slots should not compete with the homepage hero.
+const EAGER_PARTNER_BADGE_COUNT = 6;
+const PARTNER_IMAGE_LEAD_SLOTS = 2;
 const PARTNER_BADGES = [
   {
     id: "startup-fame",
@@ -85,6 +88,33 @@ const PARTNER_BADGES = [
     enLabel: "Open LaunchBuck",
     zhLabel: "打开第六个合作伙伴网站",
   },
+  {
+    id: "sumodir",
+    href: "https://sumodir.com",
+    src: "https://sumodir.com/badge.png",
+    width: 200,
+    height: 54,
+    enLabel: "Featured on SumoDir",
+    zhLabel: "打开合作伙伴 SumoDir 网站",
+  },
+  {
+    id: "tooldirs",
+    href: "https://tooldirs.com",
+    src: "https://tooldirs.com/badge/badge_light.svg",
+    width: 171,
+    height: 54,
+    enLabel: "Featured on ToolDirs",
+    zhLabel: "打开合作伙伴 ToolDirs 网站",
+  },
+  {
+    id: "hicyou",
+    href: "https://hicyou.com",
+    src: "https://hicyou.com/badge/featured-light.svg",
+    width: 184,
+    height: 54,
+    enLabel: "Featured on HiCyou",
+    zhLabel: "打开合作伙伴 HiCyou 网站",
+  },
 ] as const;
 
 type PartnerBadgeState = "active" | "next" | "entering" | "exiting" | "hidden";
@@ -113,6 +143,7 @@ export function SceneNavigation({
   const pathname = usePathname() ?? (zh ? "/zh" : "/");
   const [panel, setPanel] = useState<Panel | null>(null);
   const [partnerIndex, setPartnerIndex] = useState(0);
+  const [partnerPreloadedThrough, setPartnerPreloadedThrough] = useState(EAGER_PARTNER_BADGE_COUNT - 1);
   const [partnerPreviousIndex, setPartnerPreviousIndex] = useState<number | null>(null);
   const [partnerTransitioning, setPartnerTransitioning] = useState(false);
   const [partnerFocusWithin, setPartnerFocusWithin] = useState(false);
@@ -216,7 +247,10 @@ export function SceneNavigation({
     const timer = window.setTimeout(() => {
       setPartnerPreviousIndex(partnerIndex);
       setPartnerTransitioning(true);
-      setPartnerIndex((partnerIndex + 1) % PARTNER_BADGES.length);
+      const nextIndex = (partnerIndex + 1) % PARTNER_BADGES.length;
+      setPartnerIndex(nextIndex);
+      // Preload ahead of visibility without putting these logos on the critical path.
+      setPartnerPreloadedThrough((current) => Math.max(current, (nextIndex + PARTNER_IMAGE_LEAD_SLOTS) % PARTNER_BADGES.length));
     }, PARTNER_ROTATION_INTERVAL_MS);
     return () => window.clearTimeout(timer);
   }, [contract.id, partnerFocusWithin, partnerIndex]);
@@ -396,13 +430,15 @@ export function SceneNavigation({
                   aria-hidden={active ? undefined : true}
                   tabIndex={active ? 0 : -1}
                 >
-                  <img
-                    src={partner.src}
-                    alt=""
-                    width={partner.width}
-                    height={partner.height}
-                    decoding="async"
-                  />
+                  {index <= partnerPreloadedThrough ? (
+                    <img
+                      src={partner.src}
+                      alt=""
+                      width={partner.width}
+                      height={partner.height}
+                      decoding="async"
+                    />
+                  ) : null}
                 </a>
               );
             })}

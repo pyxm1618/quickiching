@@ -64,6 +64,9 @@ describe("Next.js security headers", () => {
     expect(csp).toContain("https://launchkiwi.com");
     expect(csp).toContain("https://saascubes.com");
     expect(csp).toContain("https://launchbuck.com");
+    expect(csp.split("; ").find((directive) => directive.startsWith("img-src "))?.split(" ")).toContain("https://sumodir.com/badge.png");
+    expect(csp.split("; ").find((directive) => directive.startsWith("img-src "))?.split(" ")).toContain("https://tooldirs.com/badge/badge_light.svg");
+    expect(csp.split("; ").find((directive) => directive.startsWith("img-src "))?.split(" ")).toContain("https://hicyou.com/badge/featured-light.svg");
   });
   it("does not allow the retired Adsterra origin in CSP", () => {
     expect(buildContentSecurityPolicy({ NODE_ENV: "production" })).not.toContain("effectivecpmnetwork.com");
