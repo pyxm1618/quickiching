@@ -121,6 +121,8 @@ const PARTNER_BADGES = [
     src: "https://smollaunch.com/badges/featured.svg",
     width: 250,
     height: 60,
+    // Smol Launch verifies the installed badge from the public homepage.
+    verifyInPageSource: true,
     alt: "Quick I Ching — Featured on Smol Launch",
     enLabel: "Quick I Ching — Featured on Smol Launch",
     zhLabel: "打开合作伙伴 Smol Launch 网站",
@@ -427,6 +429,7 @@ export function SceneNavigation({
             {PARTNER_BADGES.map((partner, index) => {
               const state = partnerStateFor(index);
               const active = state === "active" || state === "entering";
+              const verifyInPageSource = "verifyInPageSource" in partner && partner.verifyInPageSource;
               return (
                 <a
                   key={partner.id}
@@ -440,13 +443,14 @@ export function SceneNavigation({
                   aria-hidden={active ? undefined : true}
                   tabIndex={active ? 0 : -1}
                 >
-                  {index <= partnerPreloadedThrough ? (
+                  {verifyInPageSource || index <= partnerPreloadedThrough ? (
                     <img
                       src={partner.src}
                       alt={"alt" in partner ? partner.alt : ""}
                       width={partner.width}
                       height={partner.height}
                       decoding="async"
+                      loading={verifyInPageSource ? "lazy" : undefined}
                     />
                   ) : null}
                 </a>

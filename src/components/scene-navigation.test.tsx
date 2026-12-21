@@ -84,7 +84,14 @@ describe("approved scene navigation integration",()=>{
   expect(home).not.toContain('src="https://hicyou.com/badge/featured-light.svg"');
   expect(home).toContain('aria-label="Featured on HiCyou"');
   expect(home.match(/href="https:\/\/smollaunch\.com"/g)).toHaveLength(1);
-  expect(home).not.toContain('src="https://smollaunch.com/badges/featured.svg"');
+  const smolBadge = /<a\b[^>]*\bdata-partner-id="smol-launch"[^>]*>([\s\S]*?)<\/a>/;
+  for (const html of [home, renderToStaticMarkup(<SceneNavigation locale="zh-Hans" contract={surfaceContract("S01")}/>)]) {
+   const badge = html.match(smolBadge)?.[0];
+   expect(badge).toContain('href="https://smollaunch.com"');
+   expect(badge).toContain('src="https://smollaunch.com/badges/featured.svg" alt="Quick I Ching — Featured on Smol Launch" width="250" height="60"');
+   expect(badge).toContain('loading="lazy"');
+   expect(badge).toContain('aria-hidden="true" tabindex="-1"');
+  }
   expect(home).toContain('aria-label="Quick I Ching — Featured on Smol Launch"');
   expect(home.match(/target="_blank"/g)).toHaveLength(10);
   expect(home.match(/rel="noopener noreferrer"/g)).toHaveLength(10);
