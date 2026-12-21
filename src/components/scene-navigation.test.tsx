@@ -46,11 +46,11 @@ describe("approved scene navigation integration",()=>{
   const html=core+methods+info;
   for(const label of ["Hexagrams","Other Methods","Info","Yarrow Stalks","Mei Hua Yi Shu","Manual Cast","Privacy Settings","EN","中文"])expect(html).toContain(label);
  });
- it("renders one fixed partner viewport with nine independently clickable rotating badges only on S01",()=>{
+ it("renders one fixed partner viewport with ten independently clickable rotating badges only on S01",()=>{
   const home=renderToStaticMarkup(<SceneNavigation locale="en" contract={surfaceContract("S01")}/>);
   expect(home).toContain('<div class="scene-partnership"><span class="scene-partnership-label">In partnership with</span><div class="scene-partner-viewport" aria-label="Partner links">');
   expect(home).not.toContain("scene-partner-list");
-  expect(home.match(/class="scene-partner-link"/g)).toHaveLength(9);
+  expect(home.match(/class="scene-partner-link"/g)).toHaveLength(10);
   expect(home).toContain('data-partner-id="startup-fame" data-partner-state="active"');
   expect(home).toContain('data-partner-id="better-launch" data-partner-state="next"');
   expect(home).toContain('data-partner-id="shipstry" data-partner-state="hidden"');
@@ -60,6 +60,7 @@ describe("approved scene navigation integration",()=>{
   expect(home).toContain('data-partner-id="sumodir" data-partner-state="hidden"');
   expect(home).toContain('data-partner-id="tooldirs" data-partner-state="hidden"');
   expect(home).toContain('data-partner-id="hicyou" data-partner-state="hidden"');
+  expect(home).toContain('data-partner-id="smol-launch" data-partner-state="hidden"');
   expect(home).toContain('href="https://startupfa.me/s/quick-i-ching?utm_source=www.quickiching.com"');
   expect(home).toContain('src="/partner-badges/startup-fame-featured-dark.webp"');
   expect(home).not.toContain("badge?t=small");
@@ -82,11 +83,21 @@ describe("approved scene navigation integration",()=>{
   expect(home).toContain('href="https://hicyou.com"');
   expect(home).not.toContain('src="https://hicyou.com/badge/featured-light.svg"');
   expect(home).toContain('aria-label="Featured on HiCyou"');
-  expect(home.match(/target="_blank"/g)).toHaveLength(9);
-  expect(home.match(/rel="noopener noreferrer"/g)).toHaveLength(9);
+  expect(home.match(/href="https:\/\/smollaunch\.com"/g)).toHaveLength(1);
+  const smolBadge = /<a\b[^>]*\bdata-partner-id="smol-launch"[^>]*>([\s\S]*?)<\/a>/;
+  for (const html of [home, renderToStaticMarkup(<SceneNavigation locale="zh-Hans" contract={surfaceContract("S01")}/>)]) {
+   const badge = html.match(smolBadge)?.[0];
+   expect(badge).toContain('href="https://smollaunch.com"');
+   expect(badge).toContain('src="https://smollaunch.com/badges/featured.svg" alt="Quick I Ching — Featured on Smol Launch" width="250" height="60"');
+   expect(badge).toContain('loading="lazy"');
+   expect(badge).toContain('aria-hidden="true" tabindex="-1"');
+  }
+  expect(home).toContain('aria-label="Quick I Ching — Featured on Smol Launch"');
+  expect(home.match(/target="_blank"/g)).toHaveLength(10);
+  expect(home.match(/rel="noopener noreferrer"/g)).toHaveLength(10);
   expect(home).toContain('src="/partner-badges/startup-fame-featured-dark.webp" alt="" width="171" height="54"');
   expect(home).not.toContain('alt="Quick I Ching - Featured on Startup Fame"');
-  expect(home.match(/tabindex="-1"/g)).toHaveLength(8);
+  expect(home.match(/tabindex="-1"/g)).toHaveLength(9);
 
   const chineseHome=renderToStaticMarkup(<SceneNavigation locale="zh-Hans" contract={surfaceContract("S01")}/>);
   expect(chineseHome).toContain('<span class="scene-partnership-label">合作伙伴</span>');
@@ -100,6 +111,7 @@ describe("approved scene navigation integration",()=>{
   expect(chineseHome).toContain('aria-label="打开合作伙伴 SumoDir 网站"');
   expect(chineseHome).toContain('aria-label="打开合作伙伴 ToolDirs 网站"');
   expect(chineseHome).toContain('aria-label="打开合作伙伴 HiCyou 网站"');
+  expect(chineseHome).toContain('aria-label="打开合作伙伴 Smol Launch 网站"');
   expect(chineseHome).not.toContain("In partnership with");
 
   const refining=renderToStaticMarkup(<SceneNavigation locale="en" contract={surfaceContract("S02")}/>);
@@ -113,6 +125,7 @@ describe("approved scene navigation integration",()=>{
   expect(refining).not.toContain("sumodir.com");
   expect(refining).not.toContain("tooldirs.com");
   expect(refining).not.toContain("hicyou.com");
+  expect(refining).not.toContain("smollaunch.com");
  });
 
  it("reuses the sign-in callback without introducing a second signup flow",()=>{
