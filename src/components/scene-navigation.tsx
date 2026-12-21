@@ -112,6 +112,8 @@ const PARTNER_BADGES = [
     src: "https://hicyou.com/badge/featured-light.svg",
     width: 184,
     height: 54,
+    // HiCyou verifies the link and badge from the initial homepage HTML.
+    verifyInPageSource: true,
     enLabel: "Featured on HiCyou",
     zhLabel: "打开合作伙伴 HiCyou 网站",
   },
