@@ -115,6 +115,16 @@ const PARTNER_BADGES = [
     enLabel: "Featured on HiCyou",
     zhLabel: "打开合作伙伴 HiCyou 网站",
   },
+  {
+    id: "smol-launch",
+    href: "https://smollaunch.com",
+    src: "https://smollaunch.com/badges/featured.svg",
+    width: 250,
+    height: 60,
+    alt: "Quick I Ching — Featured on Smol Launch",
+    enLabel: "Quick I Ching — Featured on Smol Launch",
+    zhLabel: "打开合作伙伴 Smol Launch 网站",
+  },
 ] as const;
 
 type PartnerBadgeState = "active" | "next" | "entering" | "exiting" | "hidden";
@@ -433,7 +443,7 @@ export function SceneNavigation({
                   {index <= partnerPreloadedThrough ? (
                     <img
                       src={partner.src}
-                      alt=""
+                      alt={"alt" in partner ? partner.alt : ""}
                       width={partner.width}
                       height={partner.height}
                       decoding="async"

@@ -8,7 +8,7 @@ const {default:chromium}=await import('@sparticuz/chromium');
 const {resolveChromeExecutable}=await import('./browser-runtime.mjs');
 const base=process.env.PUBLIC_V1_TEST_BASE_URL||'http://127.0.0.1:3056';
 const PARTNER_FOCUS_PAUSE_ASSERT_MS=5600;
-const PARTNER_FULL_CYCLE_WAIT_MS=55000;
+const PARTNER_FULL_CYCLE_WAIT_MS=60000;
 const HISTORICAL_MEI_HUA_CAPTION='Cast from the current time';
 const MEI_HUA_CAPTION='Cast by number and time';
 const ABOUT_LABEL={en:'About Quick I Ching',zh:'关于 Quick I Ching'};
@@ -73,7 +73,7 @@ async function openSceneHome(page,locale){
  const partnership=await readPartnerSnapshot(page);
  check('Partnership label is static and outside links',partnership.tag==='DIV'&&Boolean(partnership.label)&&!partnership.labelInsideLink);
  check('Single partner viewport retained',Boolean(partnership.viewport));
- check('Nine partner links present',partnership.links.length===9);
+ check('Ten partner links present',partnership.links.length===10);
  check('Startup Fame partnership retained',partnership.links.some(link=>link.id==='startup-fame'&&link.href==='https://startupfa.me/s/quick-i-ching?utm_source=www.quickiching.com'&&link.src==='/partner-badges/startup-fame-featured-dark.webp'));
  check('Better Launch partnership retained',partnership.links.some(link=>link.id==='better-launch'&&link.href==='https://www.betterlaunch.co/product/quick-i-ching'&&link.src==='https://www.betterlaunch.co/badge-launching-gradient.svg'));
  check('Shipstry partnership retained',partnership.links.some(link=>link.id==='shipstry'&&link.href==='https://shipstry.com/'&&link.src==='https://shipstry.com/badges/featured.svg'));
@@ -83,6 +83,7 @@ async function openSceneHome(page,locale){
  check('SumoDir partnership present without eager image',partnership.links.some(link=>link.id==='sumodir'&&link.href==='https://sumodir.com'&&link.src===null));
  check('ToolDirs partnership present without eager image',partnership.links.some(link=>link.id==='tooldirs'&&link.href==='https://tooldirs.com'&&link.src===null));
  check('HiCyou partnership present without eager image',partnership.links.some(link=>link.id==='hicyou'&&link.href==='https://hicyou.com'&&link.src===null));
+ check('Smol Launch partnership present without eager image',partnership.links.some(link=>link.id==='smol-launch'&&link.href==='https://smollaunch.com'&&link.src===null));
  check('Partner links open safely',partnership.links.every(link=>link.target==='_blank'&&link.rel?.split(/\s+/).includes('noopener')&&link.rel?.split(/\s+/).includes('noreferrer')));
  check('Only one partner badge visible at rest',partnership.links.filter(link=>link.state==='active'&&link.opacity>.9&&link.pointerEvents==='auto').length===1&&partnership.links.filter(link=>link.opacity>.01).length===1);
  check('Partner viewport clips instead of scrolling',partnership.viewport?.overflowX==='hidden'&&partnership.viewport?.overflowY==='hidden');
@@ -129,6 +130,7 @@ async function verifyPartnerRotation(page,prefix,{verifyClicks=false}={}){
   ['sumodir','https://sumodir.com','https://sumodir.com/badge.png'],
   ['tooldirs','https://tooldirs.com','https://tooldirs.com/badge/badge_light.svg'],
   ['hicyou','https://hicyou.com','https://hicyou.com/badge/featured-light.svg'],
+  ['smol-launch','https://smollaunch.com','https://smollaunch.com/badges/featured.svg'],
  ];
  for(const [index,[id,href,src]] of sequence.entries()){
   // Initial navigation can settle after the first slot appears. Align to one full natural cycle.
@@ -141,6 +143,10 @@ async function verifyPartnerRotation(page,prefix,{verifyClicks=false}={}){
   if(src){
    const ready=await page.$eval(`.scene-partner-link[data-partner-id="${id}"][data-partner-state="active"] img`,(image,expected)=>image.getAttribute('src')===expected&&image.complete&&image.naturalWidth>0&&image.naturalHeight>0,src);
    check(`${prefix}: ${id} image is ready in its active slot`,ready);
+   if(id==='smol-launch'){
+    const dimensions=await page.$eval('.scene-partner-link[data-partner-id="smol-launch"] img',image=>[image.alt,image.getAttribute('width'),image.getAttribute('height')]);
+    check(`${prefix}: Smol Launch alt text and dimensions`,dimensions.join('|')==='Quick I Ching — Featured on Smol Launch|250|60');
+   }
   }
   check(`${prefix}: automatic rotation reaches ${id}`,true);
   if(verifyClicks)await verifyActivePartnerClick(page,id,href,prefix);
@@ -352,7 +358,7 @@ try {
   check(`Latest ${prefix||'English'} Info page header preserved`,await page.$eval('body > header',node=>node.className.includes('infoHeader')&&!node.classList.contains('scene-navigation')));
  }
  check('No browser page errors',report.errors.length===0);
- const partnerRequestFailures=report.requestFailures.filter(item=>/startupfa\.me|betterlaunch\.co|shipstry\.com|launchkiwi\.com|saascubes\.com|launchbuck\.com|sumodir\.com|tooldirs\.com|hicyou\.com/.test(item.url));
+ const partnerRequestFailures=report.requestFailures.filter(item=>/startupfa\.me|betterlaunch\.co|shipstry\.com|launchkiwi\.com|saascubes\.com|launchbuck\.com|sumodir\.com|tooldirs\.com|hicyou\.com|smollaunch\.com/.test(item.url));
  check(`No partner badge request failures (${JSON.stringify(partnerRequestFailures)})`,partnerRequestFailures.length===0);
  report.status='PASS';
 } catch(error){report.status='FAIL';report.failure=String(error);process.exitCode=1;console.error(error);}
