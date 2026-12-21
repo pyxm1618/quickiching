@@ -81,7 +81,14 @@ describe("approved scene navigation integration",()=>{
   expect(home).not.toContain('src="https://tooldirs.com/badge/badge_light.svg"');
   expect(home).toContain('aria-label="Featured on ToolDirs"');
   expect(home).toContain('href="https://hicyou.com"');
-  expect(home).not.toContain('src="https://hicyou.com/badge/featured-light.svg"');
+  const hiCyouBadge = /<a\b[^>]*\bdata-partner-id="hicyou"[^>]*>([\s\S]*?)<\/a>/;
+  for (const html of [home, renderToStaticMarkup(<SceneNavigation locale="zh-Hans" contract={surfaceContract("S01")}/>)]) {
+   const badge = html.match(hiCyouBadge)?.[0];
+   expect(badge).toContain('href="https://hicyou.com"');
+   expect(badge).toContain('src="https://hicyou.com/badge/featured-light.svg" alt="" width="184" height="54"');
+   expect(badge).toContain('loading="lazy"');
+   expect(badge).toContain('aria-hidden="true" tabindex="-1"');
+  }
   expect(home).toContain('aria-label="Featured on HiCyou"');
   expect(home.match(/href="https:\/\/smollaunch\.com"/g)).toHaveLength(1);
   const smolBadge = /<a\b[^>]*\bdata-partner-id="smol-launch"[^>]*>([\s\S]*?)<\/a>/;

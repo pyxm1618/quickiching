@@ -82,7 +82,7 @@ async function openSceneHome(page,locale){
  check('LaunchBuck partnership retained',partnership.links.some(link=>link.id==='launchbuck'&&link.href==='https://launchbuck.com/p/quick-i-ching'&&link.src==='https://launchbuck.com/badges/card-light.png'));
  check('SumoDir partnership present without eager image',partnership.links.some(link=>link.id==='sumodir'&&link.href==='https://sumodir.com'&&link.src===null));
  check('ToolDirs partnership present without eager image',partnership.links.some(link=>link.id==='tooldirs'&&link.href==='https://tooldirs.com'&&link.src===null));
- check('HiCyou partnership present without eager image',partnership.links.some(link=>link.id==='hicyou'&&link.href==='https://hicyou.com'&&link.src===null));
+ check('HiCyou badge is present in the initial carousel markup',partnership.links.some(link=>link.id==='hicyou'&&link.href==='https://hicyou.com'&&link.src==='https://hicyou.com/badge/featured-light.svg'));
  check('Smol Launch badge is present in the initial carousel markup',partnership.links.some(link=>link.id==='smol-launch'&&link.href==='https://smollaunch.com'&&link.src==='https://smollaunch.com/badges/featured.svg'));
  check('Partner links open safely',partnership.links.every(link=>link.target==='_blank'&&link.rel?.split(/\s+/).includes('noopener')&&link.rel?.split(/\s+/).includes('noreferrer')));
  check('Only one partner badge visible at rest',partnership.links.filter(link=>link.state==='active'&&link.opacity>.9&&link.pointerEvents==='auto').length===1&&partnership.links.filter(link=>link.opacity>.01).length===1);
@@ -136,7 +136,7 @@ async function verifyPartnerRotation(page,prefix,{verifyClicks=false}={}){
   // Initial navigation can settle after the first slot appears. Align to one full natural cycle.
   await waitForPartnerRest(page,id,index===0?PARTNER_FULL_CYCLE_WAIT_MS:30000);
   const next=sequence[index+2];
-  if(next?.[2] && next[0]!=='smol-launch'){
+  if(next?.[2] && !['hicyou','smol-launch'].includes(next[0])){
    const nextSrc=await page.$eval(`.scene-partner-link[data-partner-id="${next[0]}"] img`,image=>image.getAttribute('src'));
    check(`${prefix}: ${next[0]} image starts two slots early`,nextSrc===next[2]);
   }
